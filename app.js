@@ -1,0 +1,345 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+const SB_URL = 'https://sbbnsgfnkejkzferjkxh.supabase.co';
+const SB_KEY = 'sb_publishable_PWjlGEYQ818z_LN-b9vXJg_rym1AglX';
+const sb = createClient(SB_URL, SB_KEY);
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const S = { user: null, prof: null, role: null, genres: ['مغامرة'], style: 'سينمائي', aspect: '9:16', minutes: 2, ideas: [], proj: null, apTab: 'stats', busy: false };
+const GENRES = ['مغامرة', 'فانتازيا', 'غموض', 'دراما', 'رعب', 'خيال علمي', 'كوميدي', 'رومانسي', 'أكشن', 'تاريخي'];
+const STYLES = ['سينمائي', 'أنيمي', 'واقعي', 'ثلاثي الأبعاد', 'ألوان مائية', 'كرتون'];
+const MSG = {
+  'Invalid login credentials': 'الإيميل أو كلمة السر غير صحيحة',
+  'User already registered': 'الإيميل ده مسجّل بالفعل، سجّل دخول',
+  'payments are disabled': 'الدفع غير متاح حالياً',
+  'invalid transaction number': 'رقم العملية غير صحيح (6 إلى 40 حرف)',
+  'too many pending orders': 'عندك 3 طلبات قيد المراجعة، استنى مراجعتهم',
+  'account suspended': 'حسابك موقوف',
+  'account_suspended': 'حسابك موقوف',
+  'insufficient_points': 'رصيدك لا يكفي (المطلوب 5 نقاط)',
+  'rate_limited': 'استنى دقيقة وحاول تاني',
+  'ai_failed': 'فشل التوليد ولم يتم خصم أي نقاط. حاول تاني.',
+  'idea_too_short': 'الفكرة قصيرة، اكتب جملة كاملة',
+  'unauthorized': 'سجّل دخول من جديد',
+  'owner account cannot be deleted here': 'حساب المالك لا يُحذف من هنا',
+  'duplicate key value violates unique constraint "uniq_txn"': 'رقم العملية ده مستخدم قبل كده',
+};
+const tr = (m) => { m = String(m || ''); for (const k in MSG) if (m.includes(k)) return MSG[k]; return 'حصل خطأ: ' + m.slice(0, 120); };
+function toast(t) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3200); }
+function loading(on, t, sub) { const l = $('#load'); $('#loadt').textContent = t || ''; $('#loads').textContent = sub || ''; l.classList.toggle('on', !!on); }
+const fmt = (d) => d ? new Date(d).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+const copy = async (t) => { try { await navigator.clipboard.writeText(t); toast('تم النسخ'); } catch (_) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); toast('تم النسخ'); } };
+const rpc = async (n, a) => { const { data, error } = await sb.rpc(n, a); if (error) throw new Error(error.message); return data; };
+const q = async (p) => { const { data, error } = await p; if (error) throw new Error(error.message); return data; };
+
+// ---------- navigation ----------
+function go(n) {
+  $$('.page').forEach((p) => p.classList.toggle('on', p.id === 'p-' + n));
+  const t = n === 'admin' || n === 'project' ? (n === 'admin' ? 'account' : 'projects') : n;
+  $$('.tab').forEach((x) => x.classList.toggle('on', x.dataset.t === t));
+  ({ home: rHome, studio: rStudio, projects: rProjects, wallet: rWallet, account: rAccount, admin: rAdmin, project: rProject }[n] || (() => {}))();
+  const pg = $('#p-' + n); if (pg) pg.scrollTop = 0;
+}
+$$('.tab').forEach((t) => t.addEventListener('click', () => go(t.dataset.t)));
+
+// ---------- auth ----------
+let authMode = 'login';
+function showAuth(on) { $('#auth').classList.toggle('on', on); $('.app').style.display = on ? 'none' : ''; $('.tabs').style.display = on ? 'none' : ''; }
+function rAuth() {
+  $('#auth .box').innerHTML = `
+  <div class="brand" style="font-size:20px"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.6L20 11l-5.8 2.4L12 19l-2.2-5.6L4 11l5.8-2.4z"/></svg></div><span>MAS <span class="grad">Studio</span></span></div>
+  <h1 style="margin-top:34px">${authMode === 'login' ? 'أهلاً بعودتك' : 'ابدأ <span class="grad">مجاناً</span>'}</h1>
+  <p class="s">${authMode === 'login' ? 'سجّل دخولك وكمّل مشاريعك.' : 'سجّل وخد 50 نقطة هدية، تكفي 10 قصص.'}</p>
+  <div class="card sec">
+    <input type="email" id="em" placeholder="الإيميل" autocomplete="email" dir="ltr">
+    <input type="password" id="pw" placeholder="كلمة السر (6 أحرف على الأقل)" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}" dir="ltr">
+    <div class="err" id="aerr"></div>
+    <button class="btn w" id="abtn" style="margin-top:8px">${authMode === 'login' ? 'دخول' : 'إنشاء حساب'}</button>
+    <p class="s" style="text-align:center;margin-top:16px"><a id="aswap" style="color:var(--cy);font-weight:700;cursor:pointer">${authMode === 'login' ? 'معندكش حساب؟ سجّل' : 'عندك حساب؟ سجّل دخول'}</a></p>
+  </div>`;
+  $('#aswap').onclick = () => { authMode = authMode === 'login' ? 'signup' : 'login'; rAuth(); };
+  $('#abtn').onclick = async () => {
+    const email = $('#em').value.trim(), password = $('#pw').value;
+    const er = $('#aerr'); er.textContent = '';
+    if (!/^\S+@\S+\.\S+$/.test(email)) return (er.textContent = 'اكتب إيميل صحيح');
+    if (password.length < 6) return (er.textContent = 'كلمة السر 6 أحرف على الأقل');
+    const b = $('#abtn'); b.disabled = true;
+    const { data, error } = authMode === 'login' ? await sb.auth.signInWithPassword({ email, password }) : await sb.auth.signUp({ email, password });
+    b.disabled = false;
+    if (error) return (er.textContent = tr(error.message));
+    if (!data.session) return (er.innerHTML = '<span class="okm">تم التسجيل. لو طُلب تأكيد الإيميل افتح الرسالة ثم سجّل دخول.</span>');
+  };
+}
+async function boot(session) {
+  if (!session) { S.user = S.prof = S.role = null; rAuth(); showAuth(true); return; }
+  S.user = session.user;
+  await loadProf();
+  if (S.prof && S.prof.status !== 'active') { await sb.auth.signOut(); toast('حسابك موقوف'); return; }
+  showAuth(false); go('home');
+}
+async function loadProf() {
+  try {
+    S.prof = await q(sb.from('profiles').select('*').eq('id', S.user.id).single());
+    const r = await sb.from('admin_roles').select('role').eq('user_id', S.user.id).maybeSingle();
+    S.role = r.data ? r.data.role : null;
+  } catch (e) { /* profile may lag a moment after signup */ await new Promise((r) => setTimeout(r, 800)); try { S.prof = await q(sb.from('profiles').select('*').eq('id', S.user.id).single()); } catch (_) {} }
+  setPts();
+}
+function setPts() { const p = S.prof ? S.prof.points : 0; $('#pts').textContent = p; const e = $('#pts2'); if (e) e.textContent = p; const b = $('#pbar'); if (b) b.style.width = Math.min(100, p / 10) + '%'; }
+
+// ---------- home ----------
+let cdTimer;
+async function rHome() {
+  const p = S.prof; if (!p) return;
+  const nm = esc(p.display_name || '');
+  let projs = []; try { projs = await q(sb.from('projects').select('id,title,created_at,stories(minutes,aspect,genres,status)').order('updated_at', { ascending: false }).limit(6)); } catch (_) {}
+  $('#p-home').innerHTML = `
+  <div class="sec"><p class="s">أهلاً بيك ${nm} 👋</p><h1>حوّل فكرتك لـ <span class="grad">فيلم سينمائي</span></h1></div>
+  <div class="card hero sec"><div class="s" style="color:#cfe0ff">رصيدك الحالي</div><div class="big"><span id="pts2">${p.points}</span> <span style="font-size:16px;font-weight:700">نقطة</span></div>
+  <div class="bar"><b id="pbar" style="width:${Math.min(100, p.points / 10)}%"></b></div><div class="m" style="margin-top:8px">الحد الأقصى 1000 نقطة · القصة الكاملة بـ 5 نقاط</div>
+  <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn" id="hnew">قصة جديدة</button><button class="btn g" id="claim">استلم 30 نقطة يومية</button></div><div class="m" id="cd" style="margin-top:10px"></div></div>
+  <div class="row2 sec"><div class="card tile" id="hideas"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div><h3>اقتراح 10 أفكار</h3><span class="s">مجاني بالكامل</span></div>
+  <div class="card tile" id="hwal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/></svg></div><h3>اشحن نقاط</h3><span class="s">فودافون كاش</span></div></div>
+  <div class="sech"><h2>آخر مشاريعك</h2><a id="hall">عرض الكل</a></div>
+  ${projs.length ? '<div class="scroller">' + projs.map((x, i) => { const s = (x.stories || [])[0] || {}; return `<div class="card proj" data-p="${x.id}"><div class="cover ${'abc'[i % 3]}"><span>${(s.minutes || 0) * 12} مشهد</span></div><div class="pb"><h3>${esc(x.title)}</h3><div class="m">${esc((s.genres || []).join(' · '))} ${s.aspect ? '· ' + s.aspect : ''}</div></div></div>`; }).join('') + '</div>' : '<div class="card"><p class="s">لسه معندكش مشاريع. ابدأ بقصتك الأولى.</p></div>'}
+  <div class="sech"><h2>قريباً</h2><span class="m">غير مفعّل حالياً</span></div>
+  <div class="fut lock"><div>توليد الصور <span>🔒</span></div><div>توليد الفيديو <span>🔒</span></div><div>تحويل النص لصوت <span>🔒</span></div><div>مونتاج وتصدير <span>🔒</span></div></div>`;
+  $('#hnew').onclick = () => go('studio'); $('#hideas').onclick = () => go('studio'); $('#hwal').onclick = () => go('wallet'); $('#hall').onclick = () => go('projects');
+  $$('#p-home .proj').forEach((e) => (e.onclick = () => { S.proj = e.dataset.p; go('project'); }));
+  $('#claim').onclick = claim; cdUpdate();
+}
+function cdUpdate() {
+  clearInterval(cdTimer); const p = S.prof; const b = $('#claim'); if (!b || !p) return;
+  const tick = () => {
+    const nx = p.last_daily_claim ? new Date(p.last_daily_claim).getTime() + 864e5 : 0; const left = nx - Date.now();
+    const cd = $('#cd'); if (!cd || !$('#claim')) return clearInterval(cdTimer);
+    if (left > 0) { const h = Math.floor(left / 36e5), m = Math.floor((left % 36e5) / 6e4), s = Math.floor((left % 6e4) / 1e3); cd.textContent = `المكافأة القادمة بعد ${h} س ${m} د ${s} ث`; b.disabled = true; } else { cd.textContent = 'مكافأتك اليومية جاهزة'; b.disabled = false; }
+  };
+  tick(); cdTimer = setInterval(tick, 1000);
+}
+async function claim() {
+  try { const r = await rpc('claim_daily_me'); await loadProf(); toast(r.ok ? 'تمت إضافة 30 نقطة' : 'لسه مفيش مكافأة متاحة'); rHome(); } catch (e) { toast(tr(e.message)); }
+}
+
+// ---------- studio ----------
+const chip = (t, on, d) => `<span class="chip ${on ? 'on' : ''}" data-${d}="${esc(t)}">${esc(t)}</span>`;
+function rStudio() {
+  const sc = S.minutes * 12;
+  const keep = $('#idea') ? $('#idea').value : ''; const keep2 = $('#det') ? $('#det').value : '';
+  $('#p-studio').innerHTML = `
+  <div class="sec"><h1>قصة <span class="grad">جديدة</span></h1><p class="s">اكتب فكرتك وأنا أحوّلها لسيناريو مشاهد كامل بأوامر جاهزة للصور والحركة.</p></div>
+  <div class="card sec"><h3>الفكرة</h3><textarea rows="4" id="idea" maxlength="2000" placeholder="مثال: فارس شاب يكتشف بوابة سحرية تحت قلعة مهجورة">${esc(keep)}</textarea>
+  <button class="btn g w" id="bideas" style="margin-top:10px">✨ اقترح 10 أفكار (مجاناً)</button>
+  <div id="ideas">${S.ideas.map((x, i) => `<div class="sc" data-i="${i}" style="cursor:pointer"><h3>${esc(x.title)}</h3><div class="s">${esc(x.idea)}</div></div>`).join('')}</div></div>
+  <div class="card"><div class="lab" style="margin-top:0"><span>النوع (حتى 3)</span><span class="m">${S.genres.length} / 3</span></div><div class="chips">${GENRES.map((g) => chip(g, S.genres.includes(g), 'g')).join('')}</div></div>
+  <div class="card"><div class="lab" style="margin-top:0"><span>المدة</span><span class="grad">${S.minutes === 1 ? 'دقيقة' : S.minutes === 2 ? 'دقيقتان' : S.minutes + ' دقائق'}</span></div><input type="range" id="rng" min="1" max="5" value="${S.minutes}">
+  <div class="m" style="margin-top:6px">${sc} مشهد · كل مشهد 5 ثواني</div>
+  <div class="lab"><span>النسبة</span></div><div class="seg"><span data-a="9:16" class="${S.aspect === '9:16' ? 'on' : ''}">9:16 عمودي</span><span data-a="16:9" class="${S.aspect === '16:9' ? 'on' : ''}">16:9 أفقي</span></div>
+  <div class="lab"><span>الستايل البصري</span></div><div class="chips">${STYLES.map((g) => chip(g, S.style === g, 's')).join('')}</div></div>
+  <div class="card"><h3>الشخصيات والأحداث</h3><textarea rows="3" id="det" maxlength="3000" placeholder="اوصف الشخصيات الرئيسية وأهم الأحداث (اختياري)">${esc(keep2)}</textarea></div>
+  <div class="card"><div class="sum"><span>عدد المشاهد</span><b>${sc}</b></div><div class="sum"><span>التكلفة</span><b>5 نقاط</b></div><div class="sum"><span>رصيدك بعد القصة</span><b>${Math.max(0, (S.prof?.points || 0) - 5)}</b></div>
+  <p class="m" style="margin-top:8px">لو فشل التوليد لأي سبب، مش بتتخصم أي نقاط. التوليد بياخد من 30 ثانية لعدة دقائق حسب الطول.</p>
+  <button class="btn w" id="bgen" style="margin-top:12px">ابدأ التوليد · 5 نقاط</button></div>`;
+  $('#rng').oninput = (e) => { S.minutes = +e.target.value; const i = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = i; $('#det').value = d; };
+  $$('#p-studio [data-g]').forEach((e) => (e.onclick = () => { const g = e.dataset.g; const i = S.genres.indexOf(g); if (i >= 0) S.genres.splice(i, 1); else if (S.genres.length < 3) S.genres.push(g); else return toast('الحد الأقصى 3 أنواع'); const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
+  $$('#p-studio [data-s]').forEach((e) => (e.onclick = () => { S.style = e.dataset.s; const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
+  $$('#p-studio [data-a]').forEach((e) => (e.onclick = () => { S.aspect = e.dataset.a; const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
+  $$('#ideas .sc').forEach((e) => (e.onclick = () => { $('#idea').value = S.ideas[+e.dataset.i].idea; window.scrollTo(0, 0); toast('تم اختيار الفكرة'); }));
+  $('#bideas').onclick = getIdeas; $('#bgen').onclick = genStory;
+}
+async function ai(body) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(SB_URL + '/functions/v1/ai', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token, apikey: SB_KEY }, body: JSON.stringify(body) });
+  let j = {}; try { j = await r.json(); } catch (_) {}
+  if (!r.ok) { const e = new Error(j.error || 'http ' + r.status); e.detail = j; throw e; }
+  return j;
+}
+async function getIdeas() {
+  const b = $('#bideas'); b.disabled = true; b.textContent = 'بفكّر...';
+  try { const r = await ai({ action: 'ideas', genres: S.genres }); S.ideas = r.ideas; const i = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = i; $('#det').value = d; } catch (e) { toast(tr(e.message)); b.disabled = false; b.textContent = '✨ اقترح 10 أفكار (مجاناً)'; }
+}
+async function genStory() {
+  if (S.busy) return;
+  const idea = $('#idea').value.trim(); if (idea.length < 10) return toast('اكتب فكرة القصة الأول');
+  if ((S.prof?.points || 0) < 5) { toast('رصيدك لا يكفي. اشحن أو استلم مكافأتك اليومية'); return go('wallet'); }
+  S.busy = true; loading(true, 'بكتب السيناريو وأرتّب المشاهد...', 'ممكن ياخد لحد دقيقتين. متقفلش الصفحة.');
+  try {
+    const r = await ai({ action: 'story', idea, genres: S.genres, minutes: S.minutes, aspect: S.aspect, style: S.style, details: $('#det').value });
+    await loadProf(); loading(false); S.busy = false; S.proj = r.project_id; toast('القصة جاهزة'); go('project');
+  } catch (e) { loading(false); S.busy = false; await loadProf(); toast(tr(e.message)); }
+}
+
+// ---------- projects ----------
+async function rProjects() {
+  const el = $('#p-projects'); el.innerHTML = '<div class="sec"><h1>مشاريعي</h1></div><div class="card sec"><p class="s">جاري التحميل...</p></div>';
+  try {
+    const ps = await q(sb.from('projects').select('id,title,created_at,updated_at,stories(minutes,aspect,genres,status)').order('updated_at', { ascending: false }));
+    el.innerHTML = '<div class="sec"><h1>مشاريعي</h1></div>' + (ps.length ? ps.map((x) => { const s = (x.stories || [])[0] || {}; return `<div class="card sec" data-p="${x.id}" style="cursor:pointer"><div class="item" style="padding:0;border:0"><div class="av">${esc((x.title || '؟')[0])}</div><div class="grow"><h3>${esc(x.title)}</h3><div class="m">${esc((s.genres || []).join(' · '))} · ${(s.minutes || 0) * 12} مشهد · ${s.aspect || ''}</div><div class="m">${fmt(x.updated_at)}</div></div><span class="tag ${s.status === 'ready' ? 'ok' : s.status === 'failed' ? 'rej' : 'pend'}">${s.status === 'ready' ? 'جاهز' : s.status === 'failed' ? 'فشل' : 'جاري'}</span></div></div>`; }).join('') : '<div class="card sec"><p class="s">مفيش مشاريع لسه. اعمل قصتك الأولى من تبويب الاستوديو.</p><button class="btn w" id="pn" style="margin-top:12px">قصة جديدة</button></div>');
+    $$('#p-projects [data-p]').forEach((e) => (e.onclick = () => { S.proj = e.dataset.p; go('project'); }));
+    const pn = $('#pn'); if (pn) pn.onclick = () => go('studio');
+  } catch (e) { el.innerHTML = '<div class="card sec"><p class="s">' + esc(tr(e.message)) + '</p></div>'; }
+}
+const SF = [['description', 'الوصف'], ['image_prompt', 'أمر الصورة (Image prompt)'], ['animation_prompt', 'أمر الحركة (Animation prompt)'], ['dialogue', 'الحوار'], ['voice_over', 'التعليق الصوتي'], ['sfx', 'المؤثرات الصوتية'], ['camera_angle', 'زاوية الكاميرا'], ['lighting', 'الإضاءة'], ['camera_movement', 'حركة الكاميرا']];
+async function rProject() {
+  const el = $('#p-project'); el.innerHTML = '<div class="card sec"><p class="s">جاري التحميل...</p></div>';
+  try {
+    const pr = await q(sb.from('projects').select('*').eq('id', S.proj).single());
+    const st = await q(sb.from('stories').select('*').eq('project_id', S.proj).order('created_at', { ascending: false }).limit(1).single());
+    const ch = await q(sb.from('characters').select('*').eq('story_id', st.id).order('position'));
+    const sc = await q(sb.from('scenes').select('*').eq('story_id', st.id).order('idx'));
+    S.cur = { pr, st, ch, sc };
+    el.innerHTML = `<div class="sec"><a class="back" id="bk">‹ رجوع للمشاريع</a><h1 id="ttl">${esc(pr.title)}</h1><div class="m">${esc((st.genres || []).join(' · '))} · ${st.minutes * 12} مشهد · ${st.aspect} · ${esc(st.visual_style || '')}</div></div>
+    <div class="acts"><button class="btn sm" id="xall">نسخ كل الأوامر</button><button class="btn sm g" id="xtxt">تصدير ملف نصي</button><button class="btn sm g" id="xjson">تصدير JSON</button><button class="btn sm red" id="xdel">حذف</button></div>
+    <div class="card sec"><h2>الملخص</h2><textarea class="ta" id="sum" rows="4">${esc(st.summary)}</textarea></div>
+    <div class="sech"><h2>سجل الشخصيات (ثابت في كل المشاهد)</h2></div>
+    ${ch.map((c) => `<div class="card sec" data-c="${c.id}"><h3>${esc(c.name)} <span class="m">${esc(c.age)}</span></h3>${[['look', 'الشكل'], ['hair_color', 'الشعر'], ['eye_color', 'العينين'], ['clothes', 'الملابس'], ['personality', 'الشخصية'], ['voice', 'الصوت'], ['fixed_traits', 'سمات ثابتة'], ['base_prompt', 'أمر الشخصية الأساسي (English)']].map(([k, l]) => `<div class="kv" style="display:block"><span class="m">${l}</span><textarea class="ta" data-ck="${k}" rows="2">${esc(c[k])}</textarea></div>`).join('')}</div>`).join('')}
+    <div class="sech"><h2>المشاهد (${sc.length})</h2><span class="m">التعديل يُحفظ تلقائياً</span></div>
+    ${sc.map((s) => `<div class="sc" data-s="${s.id}"><div class="hd"><h3>مشهد ${s.idx} <span class="m">· ${s.duration_s} ث</span></h3><span class="cpy" data-cp="${s.id}">نسخ الأوامر</span></div>${SF.map(([k, l]) => `<label>${l}</label><textarea data-k="${k}" rows="2">${esc(s[k])}</textarea>`).join('')}<div class="acts"><button class="btn sm g" data-rg="${s.id}">إعادة توليد المشهد</button></div></div>`).join('')}`;
+    $('#bk').onclick = () => go('projects');
+    $('#sum').onblur = (e) => saveRow('stories', st.id, { summary: e.target.value });
+    $$('#p-project [data-c] textarea').forEach((t) => (t.onblur = () => saveRow('characters', t.closest('[data-c]').dataset.c, { [t.dataset.ck]: t.value })));
+    $$('#p-project [data-s] textarea').forEach((t) => (t.onblur = () => saveRow('scenes', t.closest('[data-s]').dataset.s, { [t.dataset.k]: t.value, updated_at: new Date().toISOString() })));
+    $$('#p-project [data-cp]').forEach((e) => (e.onclick = () => { const s = readScene(e.dataset.cp); copy(`Image prompt:\n${s.image_prompt}\n\nAnimation prompt:\n${s.animation_prompt}`); }));
+    $$('#p-project [data-rg]').forEach((e) => (e.onclick = () => regen(e.dataset.rg)));
+    $('#xall').onclick = () => copy(buildText()); $('#xtxt').onclick = () => dl(buildText(), (pr.title || 'story') + '.txt', 'text/plain'); $('#xjson').onclick = () => dl(JSON.stringify(buildObj(), null, 2), (pr.title || 'story') + '.json', 'application/json');
+    $('#xdel').onclick = async () => { if (!confirm('حذف المشروع نهائياً؟ لا يمكن التراجع.')) return; try { await q(sb.from('projects').delete().eq('id', pr.id)); toast('تم الحذف'); go('projects'); } catch (e) { toast(tr(e.message)); } };
+  } catch (e) { el.innerHTML = '<div class="sec"><a class="back" id="bk">‹ رجوع</a></div><div class="card"><p class="s">' + esc(tr(e.message)) + '</p></div>'; $('#bk').onclick = () => go('projects'); }
+}
+function readScene(id) { const r = {}; $$(`#p-project [data-s="${id}"] textarea`).forEach((t) => (r[t.dataset.k] = t.value)); return r; }
+async function saveRow(t, id, patch) { const { error } = await sb.from(t).update(patch).eq('id', id); if (error) toast(tr(error.message)); }
+async function regen(id) {
+  const ins = prompt('تعليمات اختيارية لإعادة التوليد (اتركها فاضية لبديل جديد):', ''); if (ins === null) return;
+  const b = $(`[data-rg="${id}"]`); b.disabled = true; b.textContent = 'جاري...';
+  try { await ai({ action: 'scene', scene_id: id, instruction: ins }); toast('تم تحديث المشهد'); rProject(); } catch (e) { toast(tr(e.message)); b.disabled = false; b.textContent = 'إعادة توليد المشهد'; }
+}
+function buildObj() { const { pr, st, ch } = S.cur; const sc = $$('#p-project [data-s]').map((e, i) => ({ idx: S.cur.sc[i].idx, ...readScene(e.dataset.s) })); return { title: pr.title, summary: $('#sum').value, aspect: st.aspect, style: st.visual_style, characters: ch, scenes: sc }; }
+function buildText() { const o = buildObj(); let t = `${o.title}\n${o.summary}\n\n== الشخصيات ==\n`; o.characters.forEach((c) => (t += `${c.name} (${c.age}): ${c.look}. ${c.clothes}\nPrompt: ${c.base_prompt}\n\n`)); t += '== المشاهد ==\n'; o.scenes.forEach((s) => (t += `\n--- مشهد ${s.idx} ---\n${s.description}\nImage prompt: ${s.image_prompt}\nAnimation prompt: ${s.animation_prompt}\nالحوار: ${s.dialogue}\nالتعليق: ${s.voice_over}\nالمؤثرات: ${s.sfx}\nCamera: ${s.camera_angle} | ${s.lighting} | ${s.camera_movement}\n`)); return t; }
+function dl(t, n, m) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: m + ';charset=utf-8' })); a.download = n.replace(/[\\/:*?"<>|]/g, '_'); document.body.appendChild(a); a.click(); a.remove(); }
+
+// ---------- wallet ----------
+async function rWallet() {
+  const el = $('#p-wallet'); el.innerHTML = '<div class="sec"><h1>المحفظة</h1></div><div class="card sec"><p class="s">جاري التحميل...</p></div>';
+  try {
+    const [pk, pl, ps, ord, tx, sub] = await Promise.all([
+      q(sb.from('point_packages').select('*').eq('active', true).order('sort')), q(sb.from('subscription_plans').select('*').eq('status', 'active').order('sort')),
+      q(sb.from('payment_settings').select('*').eq('id', 1).single()), q(sb.from('payment_orders').select('*').eq('user_id', S.user.id).order('created_at', { ascending: false }).limit(20)),
+      q(sb.from('points_transactions').select('*').eq('user_id', S.user.id).order('created_at', { ascending: false }).limit(15)),
+      q(sb.from('user_subscriptions').select('*').eq('user_id', S.user.id).eq('status', 'active').maybeSingle()),
+    ]);
+    S.pay = { pk, pl, ps, sel: null };
+    const price = (x) => Math.round(x.price_egp * (1 - x.discount_pct / 100) * 100) / 100;
+    const RS = { signup: 'هدية التسجيل', daily: 'مكافأة يومية', story: 'قصة', payment: 'شراء نقاط', subscription: 'اشتراك', admin: 'تعديل الإدارة', refund: 'استرجاع' };
+    el.innerHTML = `<div class="sec"><h1>المحفظة</h1><p class="s">رصيدك <b class="grad">${S.prof.points}</b> نقطة</p></div>
+    ${sub && new Date(sub.ends_at) > new Date() ? `<div class="card sec"><h3>اشتراكك الحالي: ${esc(sub.plan_name)}</h3><div class="m">ينتهي ${fmt(sub.ends_at)}</div></div>` : ''}
+    <div class="sech"><h2>باقات النقاط</h2></div>
+    ${pk.map((x) => `<div class="card pkg" data-k="points" data-id="${x.id}"><div><b>${x.points}</b> نقطة<div class="m">${Math.floor(x.points / 5)} قصة</div></div><div style="text-align:left"><div class="price">${price(x)} ج</div>${x.discount_pct > 0 ? `<div class="m"><s>${x.price_egp} ج</s> خصم ${x.discount_pct}%</div>` : ''}</div></div>`).join('') || '<div class="card"><p class="s">لا توجد باقات متاحة.</p></div>'}
+    <div class="sech"><h2>خطط الاشتراك</h2></div>
+    ${pl.map((x) => `<div class="card pkg" data-k="plan" data-id="${x.id}"><div><b style="font-size:17px">${esc(x.name)}</b><div class="m">${x.duration_days} يوم · ${x.included_points} نقطة${x.description ? ' · ' + esc(x.description) : ''}</div></div><div style="text-align:left"><div class="price">${price(x)} ج</div>${x.discount_pct > 0 ? `<div class="m"><s>${x.price_egp} ج</s></div>` : ''}</div></div>`).join('') || '<div class="card"><p class="s">لا توجد خطط اشتراك حالياً.</p></div>'}
+    <div class="card sec" id="payform" style="display:none"></div>
+    <div class="sech"><h2>طلباتي</h2></div>
+    <div class="card">${ord.length ? ord.map((o) => `<div class="item"><div class="grow"><h3>${o.kind === 'points' ? o.points + ' نقطة' : 'اشتراك'} · ${o.amount_egp} ج</h3><div class="m">${fmt(o.created_at)} · رقم العملية <span class="mono">${esc(o.txn_number)}</span></div>${o.status === 'rejected' ? `<div class="m" style="color:#fb7185">${esc(ps.reject_prefix_ar)} ${esc(o.reject_reason)}</div>` : ''}${o.status === 'approved' ? `<div class="m" style="color:#34d399">${esc(ps.success_text_ar)}</div>` : ''}</div><span class="tag ${o.status === 'approved' ? 'ok' : o.status === 'rejected' ? 'rej' : 'pend'}">${o.status === 'approved' ? 'مقبول' : o.status === 'rejected' ? 'مرفوض' : 'قيد المراجعة'}</span></div>`).join('') : '<p class="s">لا توجد طلبات.</p>'}</div>
+    <div class="sech"><h2>سجل النقاط</h2></div>
+    <div class="card">${tx.length ? tx.map((t) => `<div class="item"><div class="grow"><h3>${RS[t.reason] || t.reason}</h3><div class="m">${fmt(t.created_at)}</div></div><b style="color:${t.delta >= 0 ? '#34d399' : '#fb7185'}" dir="ltr">${t.delta > 0 ? '+' : ''}${t.delta}</b></div>`).join('') : '<p class="s">لا توجد حركات.</p>'}</div>`;
+    $$('#p-wallet .pkg').forEach((e) => (e.onclick = () => selPay(e)));
+  } catch (e) { el.innerHTML = '<div class="card sec"><p class="s">' + esc(tr(e.message)) + '</p></div>'; }
+}
+function selPay(e) {
+  $$('#p-wallet .pkg').forEach((x) => x.classList.toggle('on', x === e));
+  const { ps, pk, pl } = S.pay; const f = $('#payform'); f.style.display = 'block';
+  const kind = e.dataset.k, id = +e.dataset.id; const it = (kind === 'points' ? pk : pl).find((x) => x.id === id); const amt = Math.round(it.price_egp * (1 - it.discount_pct / 100) * 100) / 100;
+  if (!ps.enabled || !ps.wallet_number) { f.innerHTML = '<h3>الدفع غير متاح حالياً</h3><p class="s">الدفع عبر فودافون كاش مغلق مؤقتاً. حاول لاحقاً.</p>'; return; }
+  f.innerHTML = `<h3>الدفع بفودافون كاش</h3><p class="s">${esc(ps.instructions_ar)}</p>
+  <div class="kv"><span>المبلغ</span><b>${amt} جنيه</b></div><div class="kv"><span>رقم المحفظة</span><b class="mono" dir="ltr">${esc(ps.wallet_number)}</b></div>${ps.wallet_owner ? `<div class="kv"><span>اسم المستلم</span><b>${esc(ps.wallet_owner)}</b></div>` : ''}
+  <div class="acts"><span class="cpy" id="cpn">نسخ الرقم</span></div>
+  <input type="text" id="txn" placeholder="رقم العملية من رسالة التأكيد" dir="ltr" maxlength="40"><div class="err" id="perr"></div>
+  <button class="btn w" id="psub" style="margin-top:8px">إرسال الطلب</button><p class="m" style="margin-top:8px">${esc(ps.review_message_ar).replace('{hours}', ps.review_hours)}</p>`;
+  $('#cpn').onclick = () => copy(ps.wallet_number);
+  $('#psub').onclick = async () => {
+    const b = $('#psub'); b.disabled = true;
+    try { await rpc('submit_order', { p_kind: kind, p_ref: id, p_txn: $('#txn').value }); toast('تم إرسال الطلب وجاري المراجعة'); rWallet(); } catch (er) { $('#perr').textContent = tr(er.message); b.disabled = false; }
+  };
+  f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// ---------- account ----------
+function rAccount() {
+  const p = S.prof; if (!p) return;
+  $('#p-account').innerHTML = `<div class="sec"><h1>حسابي</h1></div>
+  <div class="card sec"><div class="item" style="border:0;padding:0"><div class="av">${esc((p.display_name || '?')[0].toUpperCase())}</div><div class="grow"><h3>${esc(p.display_name)}</h3><div class="m" dir="ltr" style="text-align:right">${esc(p.email)}</div></div></div></div>
+  <div class="card sec"><div class="kv"><span>رقم الحساب (ID)</span><b class="mono" dir="ltr">${esc(p.public_id)}</b></div><div class="kv"><span>النقاط</span><b>${p.points}</b></div><div class="kv"><span>تاريخ التسجيل</span><b>${fmt(p.created_at)}</b></div>${S.role ? `<div class="kv"><span>الصلاحية</span><b>${esc(S.role)}</b></div>` : ''}<div class="acts"><span class="cpy" id="cid">نسخ رقم الحساب</span></div></div>
+  <div class="card sec"><h3>الاسم الظاهر</h3><input type="text" id="dn" maxlength="40" value="${esc(p.display_name)}"><button class="btn g w" id="sdn" style="margin-top:10px">حفظ الاسم</button></div>
+  ${S.role ? '<button class="btn w sec" id="adm">لوحة الإدارة</button>' : ''}
+  <button class="btn g w sec" id="lo">تسجيل الخروج</button>
+  <div class="card sec"><h3 style="color:#fb7185">حذف الحساب</h3><p class="s">يحذف حسابك ومشاريعك نهائياً. لا يمكن التراجع.</p><button class="btn red w" id="del" style="margin-top:10px">حذف حسابي</button></div>
+  <p class="m" style="text-align:center;margin-top:18px">MAS AI Prompt Studio</p>`;
+  $('#cid').onclick = () => copy(p.public_id);
+  $('#sdn').onclick = async () => { const v = $('#dn').value.trim(); if (!v) return; try { await q(sb.from('profiles').update({ display_name: v }).eq('id', p.id)); S.prof.display_name = v; toast('تم الحفظ'); rAccount(); } catch (e) { toast(tr(e.message)); } };
+  if (S.role) $('#adm').onclick = () => go('admin');
+  $('#lo').onclick = () => sb.auth.signOut();
+  $('#del').onclick = async () => { if (!confirm('هل أنت متأكد من حذف حسابك نهائياً؟')) return; if (prompt('اكتب "حذف" للتأكيد') !== 'حذف') return; try { await rpc('delete_my_account'); await sb.auth.signOut(); toast('تم حذف الحساب'); } catch (e) { toast(tr(e.message)); } };
+}
+
+// ---------- admin ----------
+const ATABS = [['stats', 'الإحصائيات'], ['users', 'المستخدمون'], ['orders', 'الطلبات'], ['pkgs', 'الباقات'], ['plans', 'الاشتراكات'], ['pay', 'إعدادات الدفع'], ['logs', 'السجل']];
+async function rAdmin() {
+  if (!S.role) return go('home');
+  $('#p-admin').innerHTML = `<div class="sec"><a class="back" id="abk">‹ رجوع</a><h1>لوحة <span class="grad">الإدارة</span></h1></div><div class="atabs">${ATABS.map(([k, l]) => `<span class="chip ${S.apTab === k ? 'on' : ''}" data-at="${k}">${l}</span>`).join('')}</div><div id="abody"></div>`;
+  $('#abk').onclick = () => go('account');
+  $$('#p-admin [data-at]').forEach((e) => (e.onclick = () => { S.apTab = e.dataset.at; rAdmin(); }));
+  const b = $('#abody'); b.innerHTML = '<div class="card sec"><p class="s">جاري التحميل...</p></div>';
+  try { await ({ stats: aStats, users: aUsers, orders: aOrders, pkgs: aPkgs, plans: aPlans, pay: aPay, logs: aLogs }[S.apTab])(b); } catch (e) { b.innerHTML = '<div class="card sec"><p class="s">' + esc(tr(e.message)) + '</p></div>'; }
+}
+async function aStats(b) {
+  const s = await rpc('admin_stats');
+  b.innerHTML = `<div class="row2 sec">${[['المستخدمون', s.users], ['القصص', s.stories], ['طلبات معلّقة', s.pending_orders], ['اشتراكات نشطة', s.active_subs]].map(([l, v]) => `<div class="card tile"><span class="s">${l}</span><div class="big" style="font-size:32px">${v}</div></div>`).join('')}</div><div class="card sec"><div class="kv"><span>إجمالي المدفوعات المقبولة</span><b>${s.approved_egp} جنيه</b></div></div>`;
+}
+async function aUsers(b) {
+  b.innerHTML = `<div class="card sec"><h3>بحث بالـ ID أو الإيميل</h3><input type="text" id="us" placeholder="رقم الحساب (12 رقم) أو الإيميل" dir="ltr"><button class="btn w" id="usb" style="margin-top:10px">بحث</button></div><div id="ures"></div><div class="sech"><h2>أحدث المستخدمين</h2></div><div id="ulist"></div>`;
+  const draw = (rows, t) => { t.innerHTML = rows.map((u) => `<div class="card sec" data-u="${u.id}"><div class="item" style="border:0;padding:0"><div class="grow"><h3>${esc(u.display_name)} <span class="tag ${u.status === 'active' ? 'ok' : 'rej'}">${u.status === 'active' ? 'نشط' : 'موقوف'}</span></h3><div class="m" dir="ltr" style="text-align:right">${esc(u.email)}</div><div class="m">ID <span class="mono">${esc(u.public_id)}</span> · ${u.points} نقطة · ${fmt(u.created_at)}</div></div></div><div class="acts"><button class="btn sm g" data-pt="${u.id}">تعديل النقاط</button>${u.status === 'active' ? `<button class="btn sm red" data-su="${u.id}">إيقاف</button>` : `<button class="btn sm" data-ac="${u.id}">تفعيل</button>`}</div></div>`).join('') || '<div class="card"><p class="s">لا توجد نتائج.</p></div>';
+    $$('[data-pt]', t).forEach((e) => (e.onclick = async () => { const d = parseInt(prompt('عدد النقاط (+ للإضافة، - للخصم):', '10')); if (!d) return; const n = prompt('سبب التعديل:', ''); if (n === null) return; try { await rpc('admin_adjust_points', { p_user: e.dataset.pt, p_delta: d, p_note: n }); toast('تم'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
+    $$('[data-su]', t).forEach((e) => (e.onclick = async () => { const r = prompt('سبب الإيقاف:', ''); if (r === null) return; try { await rpc('admin_set_status', { p_user: e.dataset.su, p_status: 'suspended', p_reason: r }); toast('تم الإيقاف'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
+    $$('[data-ac]', t).forEach((e) => (e.onclick = async () => { try { await rpc('admin_set_status', { p_user: e.dataset.ac, p_status: 'active', p_reason: '' }); toast('تم التفعيل'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
+  };
+  $('#usb').onclick = async () => { const v = $('#us').value.trim(); if (!v) return; try { draw(await rpc('admin_find_user', { p_public_id: v }), $('#ures')); } catch (e) { toast(tr(e.message)); } };
+  draw(await q(sb.from('profiles').select('*').order('created_at', { ascending: false }).limit(20)), $('#ulist'));
+}
+async function aOrders(b) {
+  const os = await q(sb.from('payment_orders').select('*,profiles(email,public_id)').order('created_at', { ascending: false }).limit(60));
+  b.innerHTML = os.map((o) => `<div class="card sec"><div class="item" style="border:0;padding:0"><div class="grow"><h3>${o.kind === 'points' ? o.points + ' نقطة' : 'اشتراك'} · ${o.amount_egp} ج</h3><div class="m" dir="ltr" style="text-align:right">${esc(o.profiles?.email)} · ${esc(o.profiles?.public_id)}</div><div class="m">رقم العملية <span class="mono">${esc(o.txn_number)}</span> · ${fmt(o.created_at)}</div>${o.reject_reason ? `<div class="m" style="color:#fb7185">السبب: ${esc(o.reject_reason)}</div>` : ''}</div><span class="tag ${o.status === 'approved' ? 'ok' : o.status === 'rejected' ? 'rej' : 'pend'}">${o.status === 'approved' ? 'مقبول' : o.status === 'rejected' ? 'مرفوض' : 'معلّق'}</span></div>${o.status === 'pending' ? `<div class="acts"><button class="btn sm" data-ap="${o.id}">قبول</button><button class="btn sm red" data-rj="${o.id}">رفض</button></div>` : ''}</div>`).join('') || '<div class="card sec"><p class="s">لا توجد طلبات.</p></div>';
+  $$('[data-ap]', b).forEach((e) => (e.onclick = async () => { if (!confirm('قبول الطلب وإضافة الرصيد؟')) return; try { await rpc('admin_review_order', { p_order: +e.dataset.ap, p_approve: true, p_reason: '' }); toast('تم القبول'); aOrders(b); } catch (er) { toast(tr(er.message)); } }));
+  $$('[data-rj]', b).forEach((e) => (e.onclick = async () => { const r = prompt('سبب الرفض (إجباري):', ''); if (!r) return; try { await rpc('admin_review_order', { p_order: +e.dataset.rj, p_approve: false, p_reason: r }); toast('تم الرفض'); aOrders(b); } catch (er) { toast(tr(er.message)); } }));
+}
+async function aPkgs(b) {
+  const ps = await q(sb.from('point_packages').select('*').order('sort'));
+  b.innerHTML = ps.map((x) => `<div class="card sec" data-id="${x.id}"><div class="two"><div><span class="m">النقاط</span><input type="number" data-f="points" value="${x.points}"></div><div><span class="m">السعر (ج)</span><input type="number" data-f="price_egp" value="${x.price_egp}"></div></div><div class="two"><div><span class="m">خصم %</span><input type="number" data-f="discount_pct" value="${x.discount_pct}"></div><div><span class="m">الترتيب</span><input type="number" data-f="sort" value="${x.sort}"></div></div><label class="sw"><input type="checkbox" data-f="active" ${x.active ? 'checked' : ''}> مفعّلة</label><div class="acts"><button class="btn sm" data-sv="${x.id}">حفظ</button><button class="btn sm red" data-dl="${x.id}">حذف</button></div></div>`).join('') + '<button class="btn g w sec" id="addp">+ باقة جديدة</button>';
+  $$('[data-sv]', b).forEach((e) => (e.onclick = async () => { const c = e.closest('[data-id]'); const v = {}; $$('[data-f]', c).forEach((i) => (v[i.dataset.f] = i.type === 'checkbox' ? i.checked : +i.value)); try { await q(sb.from('point_packages').update(v).eq('id', e.dataset.sv)); toast('تم الحفظ'); } catch (er) { toast(tr(er.message)); } }));
+  $$('[data-dl]', b).forEach((e) => (e.onclick = async () => { if (!confirm('حذف الباقة؟ الأفضل إلغاء تفعيلها.')) return; try { await q(sb.from('point_packages').delete().eq('id', e.dataset.dl)); aPkgs(b); } catch (er) { toast('لا يمكن الحذف لأن عليها طلبات. ألغِ تفعيلها بدلاً من ذلك.'); } }));
+  $('#addp').onclick = async () => { try { await q(sb.from('point_packages').insert({ points: 100, price_egp: 50, sort: ps.length + 1, active: false })); aPkgs(b); } catch (er) { toast(tr(er.message)); } };
+}
+async function aPlans(b) {
+  const ps = await q(sb.from('subscription_plans').select('*').order('sort'));
+  b.innerHTML = ps.map((x) => `<div class="card sec" data-id="${x.id}"><input type="text" data-f="name" value="${esc(x.name)}" placeholder="الاسم"><input type="text" data-f="description" value="${esc(x.description)}" placeholder="الوصف"><div class="two"><div><span class="m">السعر (ج)</span><input type="number" data-f="price_egp" value="${x.price_egp}"></div><div><span class="m">خصم %</span><input type="number" data-f="discount_pct" value="${x.discount_pct}"></div></div><div class="two"><div><span class="m">المدة (يوم)</span><input type="number" data-f="duration_days" value="${x.duration_days}"></div><div><span class="m">نقاط مضمنة</span><input type="number" data-f="included_points" value="${x.included_points}"></div></div><span class="m">الحالة</span><select data-f="status"><option value="active" ${x.status === 'active' ? 'selected' : ''}>مفعّلة</option><option value="hidden" ${x.status === 'hidden' ? 'selected' : ''}>مخفية</option><option value="disabled" ${x.status === 'disabled' ? 'selected' : ''}>معطّلة</option></select><div class="acts"><button class="btn sm" data-sv="${x.id}">حفظ</button><button class="btn sm red" data-dl="${x.id}">حذف</button></div></div>`).join('') + '<button class="btn g w sec" id="addp">+ خطة جديدة</button><p class="m" style="margin-top:10px">الاشتراك الجديد يستبدل القديم، والسجل القديم يُحفظ.</p>';
+  $$('[data-sv]', b).forEach((e) => (e.onclick = async () => { const c = e.closest('[data-id]'); const v = {}; $$('[data-f]', c).forEach((i) => (v[i.dataset.f] = i.type === 'number' ? +i.value : i.value)); try { await q(sb.from('subscription_plans').update(v).eq('id', e.dataset.sv)); toast('تم الحفظ'); } catch (er) { toast(tr(er.message)); } }));
+  $$('[data-dl]', b).forEach((e) => (e.onclick = async () => { if (!confirm('حذف الخطة؟')) return; try { await q(sb.from('subscription_plans').delete().eq('id', e.dataset.dl)); aPlans(b); } catch (er) { toast('لا يمكن الحذف. اجعلها معطّلة بدلاً من ذلك.'); } }));
+  $('#addp').onclick = async () => { try { await q(sb.from('subscription_plans').insert({ name: 'خطة جديدة', price_egp: 100, duration_days: 30, included_points: 100, status: 'hidden', sort: ps.length + 1 })); aPlans(b); } catch (er) { toast(tr(er.message)); } };
+}
+async function aPay(b) {
+  const p = await q(sb.from('payment_settings').select('*').eq('id', 1).single());
+  const T = (k, l, rows = 2) => `<span class="m">${l}</span><textarea data-f="${k}" rows="${rows}" class="ta">${esc(p[k])}</textarea>`;
+  b.innerHTML = `<div class="card sec"><label class="sw"><input type="checkbox" data-f="enabled" ${p.enabled ? 'checked' : ''}> تفعيل الدفع بفودافون كاش</label>
+  <span class="m">رقم المحفظة</span><input type="text" data-f="wallet_number" value="${esc(p.wallet_number)}" dir="ltr"><span class="m">اسم المستلم</span><input type="text" data-f="wallet_owner" value="${esc(p.wallet_owner)}">
+  <span class="m">ساعات المراجعة</span><input type="number" data-f="review_hours" value="${p.review_hours}">
+  ${T('instructions_ar', 'تعليمات الدفع', 3)}${T('review_message_ar', 'رسالة المراجعة ({hours} = الساعات)')}${T('success_text_ar', 'رسالة النجاح')}${T('reject_prefix_ar', 'بداية رسالة الرفض', 1)}
+  <button class="btn w" id="psv" style="margin-top:14px">حفظ</button></div>
+  <div class="card sec"><h3>معاينة ما يراه المستخدم</h3><div class="sc"><div class="s" id="pv"></div></div></div>`;
+  const pv = () => { const g = (k) => $(`[data-f="${k}"]`, b); $('#pv').innerHTML = g('enabled').checked ? `${esc(g('instructions_ar').value)}<br><b dir="ltr">${esc(g('wallet_number').value)}</b> ${esc(g('wallet_owner').value)}<br><span class="m">${esc(g('review_message_ar').value).replace('{hours}', g('review_hours').value)}</span>` : 'الدفع غير متاح حالياً'; };
+  $$('[data-f]', b).forEach((i) => i.addEventListener('input', pv)); pv();
+  $('#psv').onclick = async () => { const v = {}; $$('[data-f]', b).forEach((i) => (v[i.dataset.f] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? +i.value : i.value)); v.updated_at = new Date().toISOString(); try { await q(sb.from('payment_settings').update(v).eq('id', 1)); toast('تم الحفظ'); } catch (er) { toast(tr(er.message)); } };
+}
+async function aLogs(b) {
+  const ls = await q(sb.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(100));
+  b.innerHTML = '<div class="card sec">' + (ls.map((l) => `<div class="item"><div class="grow"><h3 class="mono" style="font-size:13px">${esc(l.action)}</h3><div class="m">${fmt(l.created_at)}</div><div class="m" dir="ltr" style="text-align:right;word-break:break-all">${esc(JSON.stringify(l.detail || {})).slice(0, 160)}</div></div></div>`).join('') || '<p class="s">لا توجد سجلات.</p>') + '</div><p class="m" style="margin-top:10px">سجلات التشغيل تُحفظ 90 يوماً، والسجل المالي يُحفظ دائماً.</p>';
+}
+
+// ---------- start ----------
+sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT' || ev === 'INITIAL_SESSION') { if (ev === 'SIGNED_IN' && S.user && session && session.user.id === S.user.id) return; boot(session); } });
