@@ -106,7 +106,8 @@ Deno.serve(async (req) => {
           const out = await gemini(
             `You write a film script as scenes. Story summary: ${plan.summary}\nCharacter bible (never change looks, clothes, age or traits): ${bible}\nVisual style: ${style}. Aspect ${aspect}.\n` +
             `Write scenes ${a + 1} to ${b} of ${n}. Beats in order:\n` + beats.slice(a, b).map((x, i) => `${a + i + 1}. ${x}`).join("\n") + "\n" +
-            `Return JSON only: {"scenes":[{"idx":number,"description":"Arabic, detailed","image_prompt":"English, include each visible character's base_prompt details, style, framing","animation_prompt":"English, how the image moves over 5 seconds","dialogue":"Arabic or empty","voice_over":"Arabic or empty","sfx":"Arabic suggested sound effects","camera_angle":"English","lighting":"English","camera_movement":"English"}]} with exactly ${b - a} items, idx from ${a + 1} to ${b}.`, 0.8);
+            `Return JSON only: {"scenes":[{"idx":number,"description":"Arabic, detailed","image_prompt":"English, include each visible character's base_prompt details, style, framing","animation_prompt":"English, how the image moves over 5 seconds","dialogue":"Arabic, REQUIRED, never empty","voice_over":"Arabic, REQUIRED, never empty","sfx":"Arabic suggested sound effects","camera_angle":"English","lighting":"English","camera_movement":"English"}]} with exactly ${b - a} items, idx from ${a + 1} to ${b}.` +
+            ` Every scene MUST have a non-empty Arabic dialogue (a short line spoken by a character in the scene, written as "Name: line"; if nobody speaks, a short inner thought or narrator line) and a non-empty Arabic voice_over (one or two narration sentences, about 5 seconds when read). Never return empty strings for these two fields.`, 0.8);
           return (out?.scenes || []) as any[];
         }));
         const all = results.flat().filter((s) => s && s.image_prompt && s.description);
@@ -114,6 +115,19 @@ Deno.serve(async (req) => {
         for (const s of all) byIdx.set(parseInt(s.idx), s);
         for (let i = 1; i <= n; i++) if (!byIdx.has(i)) return await fail("missing scene " + i);
 
+        // Repair pass: fill any scene that came back with empty dialogue or voice-over.
+        const need = [...byIdx.values()].filter((x) => !String(x.dialogue || "").trim() || !String(x.voice_over || "").trim());
+        if (need.length) {
+          try {
+            const fix = await gemini(
+              `Character bible: ${bible}\nFor each scene below write a non-empty Arabic "dialogue" (short line spoken by a character, format "Name: line"; or an inner thought/narrator line if nobody speaks) and a non-empty Arabic "voice_over" (1-2 narration sentences, about 5 seconds). Scenes: ${JSON.stringify(need.map((x) => ({ idx: parseInt(x.idx), description: x.description })))}\n` +
+              `Return JSON only: {"fills":[{"idx":number,"dialogue":"","voice_over":""}]}`, 0.8);
+            for (const f of (fix?.fills || [])) {
+              const t = byIdx.get(parseInt(f.idx));
+              if (t) { if (!String(t.dialogue || "").trim()) t.dialogue = f.dialogue; if (!String(t.voice_over || "").trim()) t.voice_over = f.voice_over; }
+            }
+          } catch (_) { /* keep going: scenes stay editable */ }
+        }
         await admin.from("characters").insert(chars.map((c: any, i: number) => ({
           story_id: story!.id, user_id: user.id, position: i, name: clean(c.name, 80), age: clean(c.age, 40), look: clean(c.look, 600),
           hair_color: clean(c.hair_color, 60), eye_color: clean(c.eye_color, 60), clothes: clean(c.clothes, 400), personality: clean(c.personality, 400),
@@ -154,7 +168,7 @@ Deno.serve(async (req) => {
       const out = await gemini(
         `Rewrite one scene of a film script. Keep story order and character consistency.\nSummary: ${st?.summary}\nCharacter bible: ${JSON.stringify(ch)}\nStyle: ${st?.visual_style}. Aspect ${st?.aspect}.\n` +
         `Neighbor scenes: ${JSON.stringify(nb)}\nCurrent scene ${sc.idx}: ${JSON.stringify(sc)}\nUser instruction: ${clean(body.instruction, 500) || "make a fresh alternative"}\n` +
-        `Return JSON only with the same keys: {"description","image_prompt","animation_prompt","dialogue","voice_over","sfx","camera_angle","lighting","camera_movement"}. Arabic for description, dialogue, voice_over, sfx; English for the rest.`, 0.9);
+        `Return JSON only with the same keys: {"description","image_prompt","animation_prompt","dialogue","voice_over","sfx","camera_angle","lighting","camera_movement"}. Arabic for description, dialogue, voice_over, sfx; English for the rest. dialogue and voice_over must NOT be empty.`, 0.9);
       if (!out?.image_prompt || !out?.description) return json({ error: "ai_failed" }, 502);
       const upd = {
         description: clean(out.description, 1500), image_prompt: clean(out.image_prompt, 1500), animation_prompt: clean(out.animation_prompt, 1000),
