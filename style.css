@@ -107,3 +107,13 @@ select option{background:#0c1329}
 
 .sc .lb{display:flex;justify-content:space-between;align-items:center}.sc .lb .cpy{padding:2px 8px;border-radius:99px;border:1px solid var(--edge);background:rgba(255,255,255,.05)}
 .sc textarea{overflow:hidden}
+
+.arw{display:inline-block;width:8px;height:8px;border-right:2px solid var(--cy);border-bottom:2px solid var(--cy);transform:rotate(45deg);margin-inline-end:10px;transition:transform .2s;position:relative;top:-2px}
+.shut>.bd,.shut>.hd~.bd{display:none}
+.shut>.tg .arw,.shut>.hd .arw{transform:rotate(-45deg)}
+[dir=rtl] .shut>.tg .arw,[dir=rtl] .shut>.hd .arw{transform:rotate(135deg)}
+.tg{cursor:pointer;user-select:none}.tg h3,h3.tg,h2.tg{margin:0;display:flex;align-items:center}
+.sc .hd.tg{padding:2px 0}
+.ftg{cursor:pointer;user-select:none;display:inline-flex;align-items:center}.ftg .arw{width:6px;height:6px;margin-inline-end:7px}
+.fshut textarea{display:none}.fshut .ftg .arw{transform:rotate(-45deg)}
+[dir=rtl] .fshut .ftg .arw{transform:rotate(135deg)}
