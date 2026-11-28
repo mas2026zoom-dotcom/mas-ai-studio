@@ -1,0 +1,59 @@
+name: Store assets
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/assets.yml'
+permissions:
+  contents: write
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make icon
+        run: |
+          pip install pillow
+          mkdir -p store-assets
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          S=512
+          img=Image.new("RGB",(S,S))
+          px=img.load()
+          c1=(34,211,238); c2=(79,140,255); c3=(155,107,255)
+          for y in range(S):
+              for x in range(S):
+                  t=(x+y)/(2*S-2)
+                  if t<.5:
+                      u=t/.5; c=tuple(int(c1[i]+(c2[i]-c1[i])*u) for i in range(3))
+                  else:
+                      u=(t-.5)/.5; c=tuple(int(c2[i]+(c3[i]-c2[i])*u) for i in range(3))
+                  px[x,y]=c
+          m=Image.new("L",(S,S),0)
+          ImageDraw.Draw(m).rounded_rectangle((0,0,S-1,S-1),radius=112,fill=255)
+          out=Image.new("RGBA",(S,S),(0,0,0,0)); out.paste(img,(0,0),m)
+          d=ImageDraw.Draw(out)
+          cx=cy=S/2; a=150; b=44
+          pts=[(cx,cy-a),(cx+b,cy-b),(cx+a,cy),(cx+b,cy+b),(cx,cy+a),(cx-b,cy+b),(cx-a,cy),(cx-b,cy-b)]
+          d.polygon(pts,fill=(255,255,255,255))
+          out.save("store-assets/icon.png")
+          PY
+      - name: Screenshots of the live app
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b=p.chromium.launch()
+              pg=b.new_page(viewport={"width":412,"height":892},device_scale_factor=2)
+              pg.goto("https://mas2026zoom-dotcom.github.io/mas-ai-studio/"); pg.wait_for_timeout(3500)
+              pg.screenshot(path="store-assets/shot-1.png")
+              pg.click("#aswap"); pg.wait_for_timeout(600)
+              pg.screenshot(path="store-assets/shot-2.png")
+              b.close()
+          PY
+      - name: Commit assets
+        run: |
+          git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
+          git add store-assets; git commit -m "Store assets" || true; git push
