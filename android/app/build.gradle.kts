@@ -9,8 +9,8 @@ android {
         applicationId = "com.mas.aistudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
     }
     System.getenv("STUDIO_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { ks ->
         signingConfigs.create("studio") {
