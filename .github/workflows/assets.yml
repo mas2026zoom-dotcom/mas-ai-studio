@@ -38,20 +38,69 @@ jobs:
           d.polygon(pts,fill=(255,255,255,255))
           out.save("store-assets/icon.png")
           PY
-      - name: Screenshots of the live app
+      - name: Screenshots of the app (demo data, mocked backend)
         run: |
           pip install playwright
           playwright install --with-deps chromium
           python3 - <<'PY'
+          import json, sys, time
           from playwright.sync_api import sync_playwright
+          OUT = "store-assets"
+          REF = "sbbnsgfnkejkzferjkxh"
+          UID = "00000000-0000-4000-8000-000000000001"
+          NOW = "2026-11-28T18:00:00Z"
+          PROF = {"id": UID, "display_name": "سارة أحمد", "email": "demo@example.com", "points": 85, "status": "active", "public_id": "482915037614", "created_at": NOW, "last_daily_claim": None}
+          ST = {"id": "s1", "project_id": "p1", "user_id": UID, "minutes": 1, "scene_seconds": 5, "aspect": "9:16", "genres": ["مغامرة", "خيال"], "visual_style": "سينمائي", "status": "done", "summary": "رحلة فتاة صغيرة تكتشف خريطة قديمة تقودها إلى مدينة مخفية تحت الصحراء.", "created_at": NOW}
+          PROJS = [{"id": "p1", "title": "خريطة الصحراء المنسية", "created_at": NOW, "updated_at": NOW, "stories": [ST]},
+                   {"id": "p2", "title": "حارس المنارة", "created_at": NOW, "updated_at": NOW, "stories": [dict(ST, genres=["دراما"], minutes=2, aspect="16:9")]},
+                   {"id": "p3", "title": "آخر قطار إلى الغد", "created_at": NOW, "updated_at": NOW, "stories": [dict(ST, genres=["خيال علمي"], minutes=1)]}]
+          CH = [{"id": "c1", "story_id": "s1", "position": 1, "name": "ليلى", "age": "10 سنوات", "look": "طفلة نحيلة بعينين واسعتين", "hair_color": "بني داكن", "eye_color": "عسلي", "clothes": "سترة صفراء وحذاء جبلي", "personality": "فضولية وشجاعة", "voice": "ناعم ومتحمس", "fixed_traits": "حقيبة جلدية صغيرة", "base_prompt": "10-year-old girl, dark brown hair, hazel eyes, yellow jacket"}]
+          SC = [{"id": f"sc{i}", "story_id": "s1", "idx": i, "duration_s": 5, "description": d, "image_prompt": "Cinematic wide shot, golden desert light, a girl in a yellow jacket holding an old map", "animation_prompt": "Slow push-in, wind moves the sand and her jacket", "dialogue": "ليلى: هذه الخريطة... تشير إلى مكان غريب!", "voice_over": "في قلب الصحراء، بدأت الحكاية.", "sfx": "ريح خفيفة", "music": "موسيقى هادئة"} for i, d in enumerate(["ليلى تجد خريطة قديمة مدفونة في الرمال عند الغروب.", "تتبع ليلى العلامات عبر الكثبان نحو صخرة ضخمة.", "تنكشف بوابة حجرية تحت الرمال تتوهج بضوء أزرق."], 1)]
+          USERS = [dict(PROF, id=f"u{i}", display_name=n, email=e, points=p, public_id=pid, status=s) for i, (n, e, p, pid, s) in enumerate([("سارة أحمد", "sara@example.com", 85, "482915037614", "active"), ("كريم علي", "karim@example.com", 40, "719204835561", "active"), ("منى حسن", "mona@example.com", 0, "305518272940", "suspended")])]
+          DATA = {"profiles": [PROF], "projects": PROJS, "stories": [ST], "characters": CH, "scenes": SC, "admin_roles": [], "points_transactions": [], "payment_orders": [], "point_packages": [], "subscription_plans": [], "user_subscriptions": [], "payment_settings": [{"id": 1, "enabled": False}]}
+          ADMIN = False
+          def handler(route, req):
+              h = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*", "content-type": "application/json"}
+              if req.method == "OPTIONS": return route.fulfill(status=204, headers=h)
+              u = req.url
+              if "/rpc/" in u:
+                  fn = u.split("/rpc/")[1].split("?")[0]
+                  r = {"admin_stats": {"users": 128, "stories": 342, "pending_orders": 3, "approved_egp": 1450, "active_subs": 17}}.get(fn, {})
+                  return route.fulfill(headers=h, body=json.dumps(r))
+              t = u.split("/rest/v1/")[1].split("?")[0]
+              rows = DATA.get(t, [])
+              if t == "admin_roles" and ADMIN: rows = [{"role": "owner"}]
+              if t == "profiles" and ADMIN and "eq.id" not in u and "id=eq" not in u: rows = USERS
+              if "pgrst.object" in (req.headers.get("accept") or ""):
+                  if not rows: return route.fulfill(status=406, headers=h, body=json.dumps({"message": "none"}))
+                  return route.fulfill(headers=h, body=json.dumps(rows[0]))
+              route.fulfill(headers=h, body=json.dumps(rows))
+          sess = {"access_token": "x.y.z", "refresh_token": "r", "token_type": "bearer", "expires_in": 99999, "expires_at": 4102444800, "user": {"id": UID, "aud": "authenticated", "role": "authenticated", "email": "demo@example.com", "app_metadata": {}, "user_metadata": {}, "created_at": NOW}}
           with sync_playwright() as p:
-              b=p.chromium.launch()
-              pg=b.new_page(viewport={"width":412,"height":892},device_scale_factor=2)
-              pg.goto("https://mas2026zoom-dotcom.github.io/mas-ai-studio/"); pg.wait_for_timeout(3500)
-              pg.screenshot(path="store-assets/shot-1.png")
-              pg.click("#aswap"); pg.wait_for_timeout(600)
-              pg.screenshot(path="store-assets/shot-2.png")
+              b = p.chromium.launch()
+              def page():
+                  ctx = b.new_context(viewport={"width": 412, "height": 892}, device_scale_factor=2, locale="ar-EG")
+                  ctx.add_init_script("localStorage.setItem('sb-%s-auth-token', %s)" % (REF, json.dumps(json.dumps(sess))))
+                  pg = ctx.new_page(); pg.route("**/rest/v1/**", handler); pg.route("**/functions/v1/**", handler)
+                  pg.goto("https://mas2026zoom-dotcom.github.io/mas-ai-studio/?s=" + str(int(time.time()))); pg.wait_for_timeout(3500); return pg
+              pg = page(); pg.screenshot(path=OUT + "/shot-1.png")
+              pg.click("[data-p='p1']"); pg.wait_for_timeout(1500)
+              pg.evaluate("document.querySelectorAll('#p-project .sc')[0] && document.querySelectorAll('#p-project .sc')[0].classList.remove('shut')"); pg.wait_for_timeout(500)
+              pg.screenshot(path=OUT + "/shot-2.png")
+              pg.click(".tab[data-t=studio]"); pg.wait_for_timeout(800)
+              pg.fill("#idea", "فتاة صغيرة تكتشف خريطة قديمة تقودها إلى مدينة مخفية تحت الصحراء"); pg.wait_for_timeout(300)
+              pg.screenshot(path=OUT + "/shot-3.png")
+              pg.evaluate("document.querySelector('#p-studio [data-sec=\"8\"]').click()"); pg.wait_for_timeout(400)
+              pg.evaluate("document.querySelector('#p-studio [data-sec=\"8\"]').scrollIntoView({block:'center'})"); pg.wait_for_timeout(300)
+              pg.screenshot(path="/tmp/zz-secs.png")
+              pg.click(".tab[data-t=account]"); pg.wait_for_timeout(800); pg.screenshot(path="/tmp/zz-account.png")
+              ADMIN = True
+              pg = page(); pg.click(".tab[data-t=account]"); pg.wait_for_timeout(800)
+              pg.evaluate("document.querySelector('[data-go=admin],#adm')&&document.querySelector('[data-go=admin],#adm').click()"); pg.wait_for_timeout(1200)
+              pg.screenshot(path="/tmp/zz-admin-stats.png")
+              pg.click("[data-at=users]"); pg.wait_for_timeout(1200); pg.screenshot(path="/tmp/zz-admin-users.png")
               b.close()
+
           PY
       - name: Commit assets
         run: |
