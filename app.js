@@ -5,7 +5,7 @@ const sb = createClient(SB_URL, SB_KEY);
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { user: null, prof: null, role: null, genres: ['مغامرة'], style: 'سينمائي', aspect: '9:16', minutes: 2, ideas: [], proj: null, apTab: 'stats', busy: false };
+const S = { user: null, prof: null, role: null, genres: ['مغامرة'], style: 'سينمائي', aspect: '9:16', minutes: 2, secs: 5, ideas: [], proj: null, apTab: 'stats', busy: false };
 const GENRES = ['مغامرة', 'فانتازيا', 'غموض', 'دراما', 'رعب', 'خيال علمي', 'كوميدي', 'رومانسي', 'أكشن', 'تاريخي'];
 const STYLES = ['سينمائي', 'أنيمي', 'واقعي', 'ثلاثي الأبعاد', 'ألوان مائية', 'كرتون'];
 const MSG = {
@@ -27,6 +27,22 @@ const MSG = {
 };
 const NOTE = 'تنبيه: التطبيق للأعمار 18 سنة فأكثر. الأفكار والنصوص اللي بتكتبها بتتعالج بخدمة Gemini من Google (النسخة المجانية)، وممكن Google تستخدم المدخلات والمخرجات لتحسين منتجاتها. متكتبش معلومات شخصية أو سرية أو بيانات حساسة.';
 const tr = (m) => { m = String(m || ''); for (const k in MSG) if (m.includes(k)) return MSG[k]; return 'حصل خطأ: ' + m.slice(0, 120); };
+// ---------- in-app dialogs (window.prompt/confirm do nothing inside the Android WebView) ----------
+function dlg({ title, msg, input, def = '', ok = 'تأكيد', danger }) {
+  return new Promise((res) => {
+    const o = document.createElement('div'); o.className = 'mdl';
+    o.innerHTML = `<div class="mbox"><h3>${esc(title || '')}</h3>${msg ? `<p class="s">${esc(msg)}</p>` : ''}${input ? `<input class="mi" type="${input === 'number' ? 'text' : 'text'}" ${input === 'number' ? 'inputmode="numeric"' : ''} value="${esc(def)}" autocomplete="off">` : ''}<div class="macts"><button class="btn g sm" data-x="0">إلغاء</button><button class="btn sm ${danger ? 'red' : ''}" data-x="1">${esc(ok)}</button></div></div>`;
+    document.body.appendChild(o);
+    const i = o.querySelector('.mi'); if (i) setTimeout(() => i.focus(), 60);
+    const done = (v) => { o.remove(); res(v); };
+    o.querySelector('[data-x="0"]').onclick = () => done(null);
+    o.querySelector('[data-x="1"]').onclick = () => done(i ? i.value : true);
+    o.addEventListener('click', (e) => { if (e.target === o) done(null); });
+    if (i) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(i.value); });
+  });
+}
+const sure = async (msg, danger = true) => (await dlg({ title: 'تأكيد', msg, danger })) === true;
+const ask = (title, def = '', kind = 'text') => dlg({ title, input: kind, def });
 function toast(t) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3200); }
 function loading(on, t, sub) { const l = $('#load'); $('#loadt').textContent = t || ''; $('#loads').textContent = sub || ''; l.classList.toggle('on', !!on); }
 const fmt = (d) => d ? new Date(d).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -95,7 +111,7 @@ let cdTimer;
 async function rHome() {
   const p = S.prof; if (!p) return;
   const nm = esc(p.display_name || '');
-  let projs = []; try { projs = await q(sb.from('projects').select('id,title,created_at,stories(minutes,aspect,genres,status)').order('updated_at', { ascending: false }).limit(6)); } catch (_) {}
+  let projs = []; try { projs = await q(sb.from('projects').select('id,title,created_at,stories(minutes,aspect,genres,status,scene_seconds)').order('updated_at', { ascending: false }).limit(6)); } catch (_) {}
   $('#p-home').innerHTML = `
   <div class="sec"><p class="s">أهلاً بيك ${nm} 👋</p><h1>حوّل فكرتك لـ <span class="grad">فيلم سينمائي</span></h1></div>
   <div class="card hero sec"><div class="s" style="color:#cfe0ff">رصيدك الحالي</div><div class="big"><span id="pts2">${p.points}</span> <span style="font-size:16px;font-weight:700">نقطة</span></div>
@@ -104,7 +120,7 @@ async function rHome() {
   <div class="row2 sec"><div class="card tile" id="hideas"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div><h3>اقتراح 10 أفكار</h3><span class="s">مجاني بالكامل</span></div>
   <div class="card tile" id="hwal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/></svg></div><h3>اشحن نقاط</h3><span class="s">فودافون كاش</span></div></div>
   <div class="sech"><h2>آخر مشاريعك</h2><a id="hall">عرض الكل</a></div>
-  ${projs.length ? '<div class="scroller">' + projs.map((x, i) => { const s = (x.stories || [])[0] || {}; return `<div class="card proj" data-p="${x.id}"><div class="cover ${'abc'[i % 3]}"><span>${(s.minutes || 0) * 12} مشهد</span></div><div class="pb"><h3>${esc(x.title)}</h3><div class="m">${esc((s.genres || []).join(' · '))} ${s.aspect ? '· ' + s.aspect : ''}</div></div></div>`; }).join('') + '</div>' : '<div class="card"><p class="s">لسه معندكش مشاريع. ابدأ بقصتك الأولى.</p></div>'}
+  ${projs.length ? '<div class="scroller">' + projs.map((x, i) => { const s = (x.stories || [])[0] || {}; return `<div class="card proj" data-p="${x.id}"><div class="cover ${'abc'[i % 3]}"><span>${Math.ceil((s.minutes || 0) * 60 / (s.scene_seconds || 5))} مشهد</span></div><div class="pb"><h3>${esc(x.title)}</h3><div class="m">${esc((s.genres || []).join(' · '))} ${s.aspect ? '· ' + s.aspect : ''}</div></div></div>`; }).join('') + '</div>' : '<div class="card"><p class="s">لسه معندكش مشاريع. ابدأ بقصتك الأولى.</p></div>'}
   <div class="sech"><h2>قريباً</h2><span class="m">غير مفعّل حالياً</span></div>
   <div class="fut lock"><div>توليد الصور <span>🔒</span></div><div>توليد الفيديو <span>🔒</span></div><div>تحويل النص لصوت <span>🔒</span></div><div>مونتاج وتصدير <span>🔒</span></div></div>`;
   $('#hnew').onclick = () => go('studio'); $('#hideas').onclick = () => go('studio'); $('#hwal').onclick = () => go('wallet'); $('#hall').onclick = () => go('projects');
@@ -127,7 +143,7 @@ async function claim() {
 // ---------- studio ----------
 const chip = (t, on, d) => `<span class="chip ${on ? 'on' : ''}" data-${d}="${esc(t)}">${esc(t)}</span>`;
 function rStudio() {
-  const sc = S.minutes * 12;
+  const sc = Math.ceil(S.minutes * 60 / S.secs);
   const keep = $('#idea') ? $('#idea').value : ''; const keep2 = $('#det') ? $('#det').value : '';
   $('#p-studio').innerHTML = `
   <div class="sec"><h1>قصة <span class="grad">جديدة</span></h1><p class="s">اكتب فكرتك وأنا أحوّلها لسيناريو مشاهد كامل بأوامر جاهزة للصور والحركة.</p></div>
@@ -136,7 +152,7 @@ function rStudio() {
   <div id="ideas">${S.ideas.map((x, i) => `<div class="sc" data-i="${i}" style="cursor:pointer"><h3>${esc(x.title)}</h3><div class="s">${esc(x.idea)}</div></div>`).join('')}</div></div>
   <div class="card"><div class="lab" style="margin-top:0"><span>النوع (حتى 3)</span><span class="m">${S.genres.length} / 3</span></div><div class="chips">${GENRES.map((g) => chip(g, S.genres.includes(g), 'g')).join('')}</div></div>
   <div class="card"><div class="lab" style="margin-top:0"><span>المدة</span><span class="grad">${S.minutes === 1 ? 'دقيقة' : S.minutes === 2 ? 'دقيقتان' : S.minutes + ' دقائق'}</span></div><input type="range" id="rng" min="1" max="5" value="${S.minutes}">
-  <div class="m" style="margin-top:6px">${sc} مشهد · كل مشهد 5 ثواني</div>
+  <div class="lab"><span>مدة كل مشهد</span><span class="grad">${S.secs} ثواني</span></div><div class="seg" id="secseg">${[5, 6, 8, 10].map((x) => `<span data-sec="${x}" class="${S.secs === x ? 'on' : ''}">${x} ث</span>`).join('')}</div><div class="m" style="margin-top:6px">${sc} مشهد · كل مشهد ${S.secs} ثواني</div>
   <div class="lab"><span>النسبة</span></div><div class="seg"><span data-a="9:16" class="${S.aspect === '9:16' ? 'on' : ''}">9:16 عمودي</span><span data-a="16:9" class="${S.aspect === '16:9' ? 'on' : ''}">16:9 أفقي</span></div>
   <div class="lab"><span>الستايل البصري</span></div><div class="chips">${STYLES.map((g) => chip(g, S.style === g, 's')).join('')}</div></div>
   <div class="card"><h3>الشخصيات والأحداث</h3><textarea rows="3" id="det" maxlength="3000" placeholder="اوصف الشخصيات الرئيسية وأهم الأحداث (اختياري)">${esc(keep2)}</textarea></div>
@@ -146,6 +162,7 @@ function rStudio() {
   $('#rng').oninput = (e) => { S.minutes = +e.target.value; const i = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = i; $('#det').value = d; };
   $$('#p-studio [data-g]').forEach((e) => (e.onclick = () => { const g = e.dataset.g; const i = S.genres.indexOf(g); if (i >= 0) S.genres.splice(i, 1); else if (S.genres.length < 3) S.genres.push(g); else return toast('الحد الأقصى 3 أنواع'); const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
   $$('#p-studio [data-s]').forEach((e) => (e.onclick = () => { S.style = e.dataset.s; const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
+  $$('#p-studio [data-sec]').forEach((e) => (e.onclick = () => { S.secs = +e.dataset.sec; const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
   $$('#p-studio [data-a]').forEach((e) => (e.onclick = () => { S.aspect = e.dataset.a; const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
   $$('#ideas .sc').forEach((e) => (e.onclick = () => { $('#idea').value = S.ideas[+e.dataset.i].idea; window.scrollTo(0, 0); toast('تم اختيار الفكرة'); }));
   $('#bideas').onclick = getIdeas; $('#bgen').onclick = genStory;
@@ -167,7 +184,7 @@ async function genStory() {
   if ((S.prof?.points || 0) < 5) { toast('رصيدك لا يكفي. اشحن أو استلم مكافأتك اليومية'); return go('wallet'); }
   S.busy = true; loading(true, 'بكتب السيناريو وأرتّب المشاهد...', 'ممكن ياخد لحد دقيقتين. متقفلش الصفحة.');
   try {
-    const r = await ai({ action: 'story', idea, genres: S.genres, minutes: S.minutes, aspect: S.aspect, style: S.style, details: $('#det').value });
+    const r = await ai({ action: 'story', idea, genres: S.genres, minutes: S.minutes, aspect: S.aspect, scene_seconds: S.secs, style: S.style, details: $('#det').value });
     await loadProf(); loading(false); S.busy = false; S.proj = r.project_id; toast('القصة جاهزة'); go('project');
   } catch (e) { loading(false); S.busy = false; await loadProf(); toast(tr(e.message)); }
 }
@@ -176,8 +193,8 @@ async function genStory() {
 async function rProjects() {
   const el = $('#p-projects'); el.innerHTML = '<div class="sec"><h1>مشاريعي</h1></div><div class="card sec"><p class="s">جاري التحميل...</p></div>';
   try {
-    const ps = await q(sb.from('projects').select('id,title,created_at,updated_at,stories(minutes,aspect,genres,status)').order('updated_at', { ascending: false }));
-    el.innerHTML = '<div class="sec"><h1>مشاريعي</h1></div>' + (ps.length ? ps.map((x) => { const s = (x.stories || [])[0] || {}; return `<div class="card sec" data-p="${x.id}" style="cursor:pointer"><div class="item" style="padding:0;border:0"><div class="av">${esc((x.title || '؟')[0])}</div><div class="grow"><h3>${esc(x.title)}</h3><div class="m">${esc((s.genres || []).join(' · '))} · ${(s.minutes || 0) * 12} مشهد · ${s.aspect || ''}</div><div class="m">${fmt(x.updated_at)}</div></div><span class="tag ${s.status === 'ready' ? 'ok' : s.status === 'failed' ? 'rej' : 'pend'}">${s.status === 'ready' ? 'جاهز' : s.status === 'failed' ? 'فشل' : 'جاري'}</span></div></div>`; }).join('') : '<div class="card sec"><p class="s">مفيش مشاريع لسه. اعمل قصتك الأولى من تبويب الاستوديو.</p><button class="btn w" id="pn" style="margin-top:12px">قصة جديدة</button></div>');
+    const ps = await q(sb.from('projects').select('id,title,created_at,updated_at,stories(minutes,aspect,genres,status,scene_seconds)').order('updated_at', { ascending: false }));
+    el.innerHTML = '<div class="sec"><h1>مشاريعي</h1></div>' + (ps.length ? ps.map((x) => { const s = (x.stories || [])[0] || {}; return `<div class="card sec" data-p="${x.id}" style="cursor:pointer"><div class="item" style="padding:0;border:0"><div class="av">${esc((x.title || '؟')[0])}</div><div class="grow"><h3>${esc(x.title)}</h3><div class="m">${esc((s.genres || []).join(' · '))} · ${Math.ceil((s.minutes || 0) * 60 / (s.scene_seconds || 5))} مشهد · ${s.aspect || ''}</div><div class="m">${fmt(x.updated_at)}</div></div><span class="tag ${s.status === 'ready' ? 'ok' : s.status === 'failed' ? 'rej' : 'pend'}">${s.status === 'ready' ? 'جاهز' : s.status === 'failed' ? 'فشل' : 'جاري'}</span></div></div>`; }).join('') : '<div class="card sec"><p class="s">مفيش مشاريع لسه. اعمل قصتك الأولى من تبويب الاستوديو.</p><button class="btn w" id="pn" style="margin-top:12px">قصة جديدة</button></div>');
     $$('#p-projects [data-p]').forEach((e) => (e.onclick = () => { S.proj = e.dataset.p; go('project'); }));
     const pn = $('#pn'); if (pn) pn.onclick = () => go('studio');
   } catch (e) { el.innerHTML = '<div class="card sec"><p class="s">' + esc(tr(e.message)) + '</p></div>'; }
@@ -191,7 +208,7 @@ async function rProject() {
     const ch = await q(sb.from('characters').select('*').eq('story_id', st.id).order('position'));
     const sc = await q(sb.from('scenes').select('*').eq('story_id', st.id).order('idx'));
     S.cur = { pr, st, ch, sc };
-    el.innerHTML = `<div class="sec"><a class="back" id="bk">‹ رجوع للمشاريع</a><h1 id="ttl">${esc(pr.title)}</h1><div class="m">${esc((st.genres || []).join(' · '))} · ${st.minutes * 12} مشهد · ${st.aspect} · ${esc(st.visual_style || '')}</div></div>
+    el.innerHTML = `<div class="sec"><a class="back" id="bk">‹ رجوع للمشاريع</a><h1 id="ttl">${esc(pr.title)}</h1><div class="m">${esc((st.genres || []).join(' · '))} · ${sc.length} مشهد · ${st.scene_seconds || 5} ث · ${st.aspect} · ${esc(st.visual_style || '')}</div></div>
     <div class="acts"><button class="btn sm" id="xall">نسخ كل الأوامر</button><button class="btn sm g" id="xtxt">تصدير ملف نصي</button><button class="btn sm g" id="xjson">تصدير JSON</button><button class="btn sm red" id="xdel">حذف</button></div>
     <div class="card sec"><h2 class="tg"><i class="arw"></i>الملخص</h2><div class="bd"><textarea class="ta" id="sum" rows="4">${esc(st.summary)}</textarea></div></div>
     <div class="sech"><h2>سجل الشخصيات (ثابت في كل المشاهد)</h2></div>
@@ -211,13 +228,13 @@ async function rProject() {
     setTimeout(() => $$('#p-project textarea').forEach(grow), 300);
     $$('#p-project [data-rg]').forEach((e) => (e.onclick = () => regen(e.dataset.rg)));
     $('#xall').onclick = () => copy(buildText()); $('#xtxt').onclick = () => dl(buildText(), (pr.title || 'story') + '.txt', 'text/plain'); $('#xjson').onclick = () => dl(JSON.stringify(buildObj(), null, 2), (pr.title || 'story') + '.json', 'application/json');
-    $('#xdel').onclick = async () => { if (!confirm('حذف المشروع نهائياً؟ لا يمكن التراجع.')) return; try { await q(sb.from('projects').delete().eq('id', pr.id)); toast('تم الحذف'); go('projects'); } catch (e) { toast(tr(e.message)); } };
+    $('#xdel').onclick = async () => { if (!(await sure('حذف المشروع نهائياً؟ لا يمكن التراجع.'))) return; try { await q(sb.from('projects').delete().eq('id', pr.id)); toast('تم الحذف'); go('projects'); } catch (e) { toast(tr(e.message)); } };
   } catch (e) { el.innerHTML = '<div class="sec"><a class="back" id="bk">‹ رجوع</a></div><div class="card"><p class="s">' + esc(tr(e.message)) + '</p></div>'; $('#bk').onclick = () => go('projects'); }
 }
 function readScene(id) { const r = {}; $$(`#p-project [data-s="${id}"] textarea`).forEach((t) => (r[t.dataset.k] = t.value)); return r; }
 async function saveRow(t, id, patch) { const { error } = await sb.from(t).update(patch).eq('id', id); if (error) toast(tr(error.message)); }
 async function regen(id) {
-  const ins = prompt('تعليمات اختيارية لإعادة التوليد (اتركها فاضية لبديل جديد):', ''); if (ins === null) return;
+  const ins = await ask('تعليمات اختيارية لإعادة التوليد (اتركها فاضية لبديل جديد):', ''); if (ins === null) return;
   const b = $(`[data-rg="${id}"]`); b.disabled = true; b.textContent = 'جاري...';
   try { await ai({ action: 'scene', scene_id: id, instruction: ins }); toast('تم تحديث المشهد'); rProject(); } catch (e) { toast(tr(e.message)); b.disabled = false; b.textContent = 'إعادة توليد المشهد'; }
 }
@@ -280,33 +297,47 @@ function rAccount() {
   ${S.role ? '<button class="btn w sec" id="adm">لوحة الإدارة</button>' : ''}
   <button class="btn g w sec" id="lo">تسجيل الخروج</button>
   <div class="card sec"><h3 style="color:#fb7185">حذف الحساب</h3><p class="s">يحذف حسابك ومشاريعك نهائياً. لا يمكن التراجع.</p><button class="btn red w" id="del" style="margin-top:10px">حذف حسابي</button></div>
-  <div class="card sec"><h3>تنبيه الخصوصية</h3><p class="s">${NOTE}</p></div><p class="m" style="text-align:center;margin-top:18px">MAS AI Prompt Studio</p>`;
+  <div class="card sec"><h3>عن التطبيق</h3><p class="s">MAS AI Prompt Studio بيحوّل فكرتك لسيناريو مشاهد كامل: شخصيات ثابتة، وأمر صورة وأمر حركة وحوار وتعليق صوتي لكل مشهد، جاهزين تنسخهم لأي أداة صور أو فيديو. كل حساب ليه مشاريعه الخاصة.</p><div class="m" style="margin-top:8px">الإصدار 1.0.3</div></div><p class="m" style="text-align:center;margin-top:18px">MAS AI Prompt Studio</p>`;
   $('#cid').onclick = () => copy(p.public_id);
   $('#sdn').onclick = async () => { const v = $('#dn').value.trim(); if (!v) return; try { await q(sb.from('profiles').update({ display_name: v }).eq('id', p.id)); S.prof.display_name = v; toast('تم الحفظ'); rAccount(); } catch (e) { toast(tr(e.message)); } };
   if (S.role) $('#adm').onclick = () => go('admin');
   $('#lo').onclick = () => sb.auth.signOut();
-  $('#del').onclick = async () => { if (!confirm('هل أنت متأكد من حذف حسابك نهائياً؟')) return; if (prompt('اكتب "حذف" للتأكيد') !== 'حذف') return; try { await rpc('delete_my_account'); await sb.auth.signOut(); toast('تم حذف الحساب'); } catch (e) { toast(tr(e.message)); } };
+  $('#del').onclick = async () => { if (!(await sure('هل أنت متأكد من حذف حسابك نهائياً؟'))) return; if ((await ask('اكتب "حذف" للتأكيد', '')) !== 'حذف') return; try { await rpc('delete_my_account'); await sb.auth.signOut(); toast('تم حذف الحساب'); } catch (e) { toast(tr(e.message)); } };
 }
 
 // ---------- admin ----------
-const ATABS = [['stats', 'الإحصائيات'], ['users', 'المستخدمون'], ['orders', 'الطلبات'], ['pkgs', 'الباقات'], ['plans', 'الاشتراكات'], ['pay', 'إعدادات الدفع'], ['logs', 'السجل']];
+const IC = {
+  stats: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M17 11.5a3 3 0 1 0 0-6M18.5 14.8c2 .6 3.1 2.3 3.5 5.2"/>',
+  orders: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>', pkgs: '<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5 12 12l9-4.5M12 12v9"/>',
+  plans: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>', pay: '<rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 11h18M7 15.5h3"/>',
+  logs: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>', search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/>',
+  money: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.5c0-1 1-1.7 2.5-1.7s2.5.7 2.5 1.7-1 1.5-2.5 1.8-2.5.8-2.5 1.8 1 1.7 2.5 1.7 2.5-.7 2.5-1.7"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', film: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M3 15h18M8 4v16M16 4v16"/>',
+};
+const ico = (k, c = '') => `<svg class="ico ${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+const ATABS = [['stats', 'الإحصائيات'], ['users', 'المستخدمون'], ['orders', 'الطلبات'], ['pkgs', 'الباقات'], ['plans', 'الاشتراكات'], ['pay', 'الدفع'], ['logs', 'السجل']];
 async function rAdmin() {
   if (!S.role) return go('home');
-  $('#p-admin').innerHTML = `<div class="sec"><a class="back" id="abk">‹ رجوع</a><h1>لوحة <span class="grad">الإدارة</span></h1></div><div class="atabs">${ATABS.map(([k, l]) => `<span class="chip ${S.apTab === k ? 'on' : ''}" data-at="${k}">${l}</span>`).join('')}</div><div id="abody"></div>`;
+  $('#p-admin').innerHTML = `<div class="sec"><a class="back" id="abk">‹ رجوع</a></div>
+  <div class="ad-hero"><div><div class="ad-k">MAS Studio</div><h1>لوحة <span class="grad">الإدارة</span></h1></div><span class="ad-role">${esc(S.role)}</span></div>
+  <div class="ad-tabs">${ATABS.map(([k, l]) => `<button class="ad-tab ${(S.apTab||'stats') === k ? 'on' : ''}" data-at="${k}">${ico(k)}<span>${l}</span></button>`).join('')}</div><div id="abody" class="ad-body"></div>`;
   $('#abk').onclick = () => go('account');
   $$('#p-admin [data-at]').forEach((e) => (e.onclick = () => { S.apTab = e.dataset.at; rAdmin(); }));
-  const b = $('#abody'); b.innerHTML = '<div class="card sec"><p class="s">جاري التحميل...</p></div>';
-  try { await ({ stats: aStats, users: aUsers, orders: aOrders, pkgs: aPkgs, plans: aPlans, pay: aPay, logs: aLogs }[S.apTab])(b); } catch (e) { b.innerHTML = '<div class="card sec"><p class="s">' + esc(tr(e.message)) + '</p></div>'; }
+  const b = $('#abody'); b.innerHTML = '<div class="ad-card"><p class="s">جاري التحميل...</p></div>';
+  try { await ({ stats: aStats, users: aUsers, orders: aOrders, pkgs: aPkgs, plans: aPlans, pay: aPay, logs: aLogs }[(S.apTab||'stats')])(b); } catch (e) { b.innerHTML = '<div class="ad-card"><p class="s">' + esc(tr(e.message)) + '</p></div>'; }
 }
 async function aStats(b) {
   const s = await rpc('admin_stats');
-  b.innerHTML = `<div class="row2 sec">${[['المستخدمون', s.users], ['القصص', s.stories], ['طلبات معلّقة', s.pending_orders], ['اشتراكات نشطة', s.active_subs]].map(([l, v]) => `<div class="card tile"><span class="s">${l}</span><div class="big" style="font-size:32px">${v}</div></div>`).join('')}</div><div class="card sec"><div class="kv"><span>إجمالي المدفوعات المقبولة</span><b>${s.approved_egp} جنيه</b></div></div>`;
+  const T = [['users', 'المستخدمون', s.users, 'c'], ['film', 'القصص', s.stories, 'b'], ['clock', 'طلبات معلّقة', s.pending_orders, 'y'], ['plans', 'اشتراكات نشطة', s.active_subs, 'p']];
+  b.innerHTML = `<div class="ad-grid">${T.map(([i, l, v, c]) => `<div class="ad-tile ${c}"><div class="ad-ti">${ico(i)}</div><div class="ad-num">${v}</div><div class="ad-lb">${l}</div></div>`).join('')}</div>
+  <div class="ad-wide"><div class="ad-ti">${ico('money')}</div><div><div class="ad-lb">إجمالي المدفوعات المقبولة</div><div class="ad-num">${s.approved_egp} <small>جنيه</small></div></div></div>`;
 }
 async function aUsers(b) {
-  b.innerHTML = `<div class="card sec"><h3>بحث بالـ ID أو الإيميل</h3><input type="text" id="us" placeholder="رقم الحساب (12 رقم) أو الإيميل" dir="ltr"><button class="btn w" id="usb" style="margin-top:10px">بحث</button></div><div id="ures"></div><div class="sech"><h2>أحدث المستخدمين</h2></div><div id="ulist"></div>`;
-  const draw = (rows, t) => { t.innerHTML = rows.map((u) => `<div class="card sec" data-u="${u.id}"><div class="item" style="border:0;padding:0"><div class="grow"><h3>${esc(u.display_name)} <span class="tag ${u.status === 'active' ? 'ok' : 'rej'}">${u.status === 'active' ? 'نشط' : 'موقوف'}</span></h3><div class="m" dir="ltr" style="text-align:right">${esc(u.email)}</div><div class="m">ID <span class="mono">${esc(u.public_id)}</span> · ${u.points} نقطة · ${fmt(u.created_at)}</div></div></div><div class="acts"><button class="btn sm g" data-pt="${u.id}">تعديل النقاط</button>${u.status === 'active' ? `<button class="btn sm red" data-su="${u.id}">إيقاف</button>` : `<button class="btn sm" data-ac="${u.id}">تفعيل</button>`}</div></div>`).join('') || '<div class="card"><p class="s">لا توجد نتائج.</p></div>';
-    $$('[data-pt]', t).forEach((e) => (e.onclick = async () => { const d = parseInt(prompt('عدد النقاط (+ للإضافة، - للخصم):', '10')); if (!d) return; const n = prompt('سبب التعديل:', ''); if (n === null) return; try { await rpc('admin_adjust_points', { p_user: e.dataset.pt, p_delta: d, p_note: n }); toast('تم'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
-    $$('[data-su]', t).forEach((e) => (e.onclick = async () => { const r = prompt('سبب الإيقاف:', ''); if (r === null) return; try { await rpc('admin_set_status', { p_user: e.dataset.su, p_status: 'suspended', p_reason: r }); toast('تم الإيقاف'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
+  b.innerHTML = `<div class="ad-search">${ico('search')}<input type="text" id="us" placeholder="ابحث برقم الحساب أو الإيميل" dir="ltr"><button class="btn sm" id="usb">بحث</button></div><div id="ures"></div><div class="ad-sh">أحدث المستخدمين</div><div id="ulist"></div>`;
+  const draw = (rows, t) => { t.innerHTML = rows.map((u) => `<div class="ad-user" data-u="${u.id}"><div class="ad-uh"><div class="ad-av">${esc((u.display_name || '?')[0].toUpperCase())}</div><div class="ad-un"><b>${esc(u.display_name)}</b><span class="m" dir="ltr">${esc(u.email)}</span></div><span class="ad-st ${u.status === 'active' ? 'ok' : 'rej'}">${u.status === 'active' ? 'نشط' : 'موقوف'}</span></div>
+    <div class="ad-meta"><span><i>ID</i><b class="mono">${esc(u.public_id)}</b></span><span><i>النقاط</i><b>${u.points}</b></span><span><i>انضم</i><b>${fmt(u.created_at)}</b></span></div>
+    <div class="ad-acts"><button class="btn sm g" data-pt="${u.id}">± تعديل النقاط</button>${u.status === 'active' ? `<button class="btn sm red" data-su="${u.id}">إيقاف</button>` : `<button class="btn sm" data-ac="${u.id}">تفعيل</button>`}</div></div>`).join('') || '<div class="ad-card"><p class="s">لا توجد نتائج.</p></div>';
+    $$('[data-pt]', t).forEach((e) => (e.onclick = async () => { const d = parseInt(await ask('عدد النقاط (+ للإضافة، - للخصم)', '10', 'number')); if (!d) return; const n = await ask('سبب التعديل', ''); if (n === null) return; try { await rpc('admin_adjust_points', { p_user: e.dataset.pt, p_delta: d, p_note: n }); toast('تم تعديل النقاط'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
+    $$('[data-su]', t).forEach((e) => (e.onclick = async () => { const r = await ask('سبب الإيقاف', ''); if (r === null) return; try { await rpc('admin_set_status', { p_user: e.dataset.su, p_status: 'suspended', p_reason: r }); toast('تم الإيقاف'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
     $$('[data-ac]', t).forEach((e) => (e.onclick = async () => { try { await rpc('admin_set_status', { p_user: e.dataset.ac, p_status: 'active', p_reason: '' }); toast('تم التفعيل'); aUsers(b); } catch (er) { toast(tr(er.message)); } }));
   };
   $('#usb').onclick = async () => { const v = $('#us').value.trim(); if (!v) return; try { draw(await rpc('admin_find_user', { p_public_id: v }), $('#ures')); } catch (e) { toast(tr(e.message)); } };
@@ -315,21 +346,21 @@ async function aUsers(b) {
 async function aOrders(b) {
   const os = await q(sb.from('payment_orders').select('*,profiles(email,public_id)').order('created_at', { ascending: false }).limit(60));
   b.innerHTML = os.map((o) => `<div class="card sec"><div class="item" style="border:0;padding:0"><div class="grow"><h3>${o.kind === 'points' ? o.points + ' نقطة' : 'اشتراك'} · ${o.amount_egp} ج</h3><div class="m" dir="ltr" style="text-align:right">${esc(o.profiles?.email)} · ${esc(o.profiles?.public_id)}</div><div class="m">رقم العملية <span class="mono">${esc(o.txn_number)}</span> · ${fmt(o.created_at)}</div>${o.reject_reason ? `<div class="m" style="color:#fb7185">السبب: ${esc(o.reject_reason)}</div>` : ''}</div><span class="tag ${o.status === 'approved' ? 'ok' : o.status === 'rejected' ? 'rej' : 'pend'}">${o.status === 'approved' ? 'مقبول' : o.status === 'rejected' ? 'مرفوض' : 'معلّق'}</span></div>${o.status === 'pending' ? `<div class="acts"><button class="btn sm" data-ap="${o.id}">قبول</button><button class="btn sm red" data-rj="${o.id}">رفض</button></div>` : ''}</div>`).join('') || '<div class="card sec"><p class="s">لا توجد طلبات.</p></div>';
-  $$('[data-ap]', b).forEach((e) => (e.onclick = async () => { if (!confirm('قبول الطلب وإضافة الرصيد؟')) return; try { await rpc('admin_review_order', { p_order: +e.dataset.ap, p_approve: true, p_reason: '' }); toast('تم القبول'); aOrders(b); } catch (er) { toast(tr(er.message)); } }));
-  $$('[data-rj]', b).forEach((e) => (e.onclick = async () => { const r = prompt('سبب الرفض (إجباري):', ''); if (!r) return; try { await rpc('admin_review_order', { p_order: +e.dataset.rj, p_approve: false, p_reason: r }); toast('تم الرفض'); aOrders(b); } catch (er) { toast(tr(er.message)); } }));
+  $$('[data-ap]', b).forEach((e) => (e.onclick = async () => { if (!(await sure('قبول الطلب وإضافة الرصيد؟'))) return; try { await rpc('admin_review_order', { p_order: +e.dataset.ap, p_approve: true, p_reason: '' }); toast('تم القبول'); aOrders(b); } catch (er) { toast(tr(er.message)); } }));
+  $$('[data-rj]', b).forEach((e) => (e.onclick = async () => { const r = await ask('سبب الرفض (إجباري):', ''); if (!r) return; try { await rpc('admin_review_order', { p_order: +e.dataset.rj, p_approve: false, p_reason: r }); toast('تم الرفض'); aOrders(b); } catch (er) { toast(tr(er.message)); } }));
 }
 async function aPkgs(b) {
   const ps = await q(sb.from('point_packages').select('*').order('sort'));
   b.innerHTML = ps.map((x) => `<div class="card sec" data-id="${x.id}"><div class="two"><div><span class="m">النقاط</span><input type="number" data-f="points" value="${x.points}"></div><div><span class="m">السعر (ج)</span><input type="number" data-f="price_egp" value="${x.price_egp}"></div></div><div class="two"><div><span class="m">خصم %</span><input type="number" data-f="discount_pct" value="${x.discount_pct}"></div><div><span class="m">الترتيب</span><input type="number" data-f="sort" value="${x.sort}"></div></div><label class="sw"><input type="checkbox" data-f="active" ${x.active ? 'checked' : ''}> مفعّلة</label><div class="acts"><button class="btn sm" data-sv="${x.id}">حفظ</button><button class="btn sm red" data-dl="${x.id}">حذف</button></div></div>`).join('') + '<button class="btn g w sec" id="addp">+ باقة جديدة</button>';
   $$('[data-sv]', b).forEach((e) => (e.onclick = async () => { const c = e.closest('[data-id]'); const v = {}; $$('[data-f]', c).forEach((i) => (v[i.dataset.f] = i.type === 'checkbox' ? i.checked : +i.value)); try { await q(sb.from('point_packages').update(v).eq('id', e.dataset.sv)); toast('تم الحفظ'); } catch (er) { toast(tr(er.message)); } }));
-  $$('[data-dl]', b).forEach((e) => (e.onclick = async () => { if (!confirm('حذف الباقة؟ الأفضل إلغاء تفعيلها.')) return; try { await q(sb.from('point_packages').delete().eq('id', e.dataset.dl)); aPkgs(b); } catch (er) { toast('لا يمكن الحذف لأن عليها طلبات. ألغِ تفعيلها بدلاً من ذلك.'); } }));
+  $$('[data-dl]', b).forEach((e) => (e.onclick = async () => { if (!(await sure('حذف الباقة؟ الأفضل إلغاء تفعيلها.'))) return; try { await q(sb.from('point_packages').delete().eq('id', e.dataset.dl)); aPkgs(b); } catch (er) { toast('لا يمكن الحذف لأن عليها طلبات. ألغِ تفعيلها بدلاً من ذلك.'); } }));
   $('#addp').onclick = async () => { try { await q(sb.from('point_packages').insert({ points: 100, price_egp: 50, sort: ps.length + 1, active: false })); aPkgs(b); } catch (er) { toast(tr(er.message)); } };
 }
 async function aPlans(b) {
   const ps = await q(sb.from('subscription_plans').select('*').order('sort'));
   b.innerHTML = ps.map((x) => `<div class="card sec" data-id="${x.id}"><input type="text" data-f="name" value="${esc(x.name)}" placeholder="الاسم"><input type="text" data-f="description" value="${esc(x.description)}" placeholder="الوصف"><div class="two"><div><span class="m">السعر (ج)</span><input type="number" data-f="price_egp" value="${x.price_egp}"></div><div><span class="m">خصم %</span><input type="number" data-f="discount_pct" value="${x.discount_pct}"></div></div><div class="two"><div><span class="m">المدة (يوم)</span><input type="number" data-f="duration_days" value="${x.duration_days}"></div><div><span class="m">نقاط مضمنة</span><input type="number" data-f="included_points" value="${x.included_points}"></div></div><span class="m">الحالة</span><select data-f="status"><option value="active" ${x.status === 'active' ? 'selected' : ''}>مفعّلة</option><option value="hidden" ${x.status === 'hidden' ? 'selected' : ''}>مخفية</option><option value="disabled" ${x.status === 'disabled' ? 'selected' : ''}>معطّلة</option></select><div class="acts"><button class="btn sm" data-sv="${x.id}">حفظ</button><button class="btn sm red" data-dl="${x.id}">حذف</button></div></div>`).join('') + '<button class="btn g w sec" id="addp">+ خطة جديدة</button><p class="m" style="margin-top:10px">الاشتراك الجديد يستبدل القديم، والسجل القديم يُحفظ.</p>';
   $$('[data-sv]', b).forEach((e) => (e.onclick = async () => { const c = e.closest('[data-id]'); const v = {}; $$('[data-f]', c).forEach((i) => (v[i.dataset.f] = i.type === 'number' ? +i.value : i.value)); try { await q(sb.from('subscription_plans').update(v).eq('id', e.dataset.sv)); toast('تم الحفظ'); } catch (er) { toast(tr(er.message)); } }));
-  $$('[data-dl]', b).forEach((e) => (e.onclick = async () => { if (!confirm('حذف الخطة؟')) return; try { await q(sb.from('subscription_plans').delete().eq('id', e.dataset.dl)); aPlans(b); } catch (er) { toast('لا يمكن الحذف. اجعلها معطّلة بدلاً من ذلك.'); } }));
+  $$('[data-dl]', b).forEach((e) => (e.onclick = async () => { if (!(await sure('حذف الخطة؟'))) return; try { await q(sb.from('subscription_plans').delete().eq('id', e.dataset.dl)); aPlans(b); } catch (er) { toast('لا يمكن الحذف. اجعلها معطّلة بدلاً من ذلك.'); } }));
   $('#addp').onclick = async () => { try { await q(sb.from('subscription_plans').insert({ name: 'خطة جديدة', price_egp: 100, duration_days: 30, included_points: 100, status: 'hidden', sort: ps.length + 1 })); aPlans(b); } catch (er) { toast(tr(er.message)); } };
 }
 async function aPay(b) {
