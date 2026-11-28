@@ -1,3 +1,4 @@
+
 :root{--bg:#04060d;--cy:#22d3ee;--bl:#4f8cff;--pu:#9b6bff;--tx:#eef3ff;--sub:#93a1c6;--mut:#5d6b92;
 --glass:linear-gradient(145deg,rgba(255,255,255,.085),rgba(255,255,255,.025));--edge:rgba(255,255,255,.11);--r:22px;
 --grad:linear-gradient(120deg,var(--cy),var(--bl) 50%,var(--pu))}
@@ -103,3 +104,6 @@ select option{background:#0c1329}
 .sw{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;font-weight:700}.sw input{width:20px;height:20px;margin:0;accent-color:#4f8cff}
 .cpy{color:var(--cy);font-size:12px;font-weight:700;cursor:pointer}
 .mono{font-family:ui-monospace,Consolas,monospace;letter-spacing:1px}
+
+.sc .lb{display:flex;justify-content:space-between;align-items:center}.sc .lb .cpy{padding:2px 8px;border-radius:99px;border:1px solid var(--edge);background:rgba(255,255,255,.05)}
+.sc textarea{overflow:hidden}
