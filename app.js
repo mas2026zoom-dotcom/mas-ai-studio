@@ -24,6 +24,7 @@ const MSG = {
   'owner account cannot be deleted here': 'حساب المالك لا يُحذف من هنا',
   'duplicate key value violates unique constraint "uniq_txn"': 'رقم العملية ده مستخدم قبل كده',
 };
+const NOTE = 'تنبيه: التطبيق للأعمار 18 سنة فأكثر. الأفكار والنصوص اللي بتكتبها بتتعالج بخدمة Gemini من Google (النسخة المجانية)، وممكن Google تستخدم المدخلات والمخرجات لتحسين منتجاتها. متكتبش معلومات شخصية أو سرية أو بيانات حساسة.';
 const tr = (m) => { m = String(m || ''); for (const k in MSG) if (m.includes(k)) return MSG[k]; return 'حصل خطأ: ' + m.slice(0, 120); };
 function toast(t) { const e = document.createElement('div'); e.className = 'toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3200); }
 function loading(on, t, sub) { const l = $('#load'); $('#loadt').textContent = t || ''; $('#loads').textContent = sub || ''; l.classList.toggle('on', !!on); }
@@ -53,7 +54,7 @@ function rAuth() {
   <div class="card sec">
     <input type="email" id="em" placeholder="الإيميل" autocomplete="email" dir="ltr">
     <input type="password" id="pw" placeholder="كلمة السر (6 أحرف على الأقل)" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}" dir="ltr">
-    <div class="err" id="aerr"></div>
+    ${authMode === 'signup' ? '<label class="sw"><input type="checkbox" id="age"> أؤكد أن عمري 18 سنة أو أكثر وأوافق على التنبيه أدناه</label>' : ''}<p class="m" style="margin-top:10px;line-height:1.7">${NOTE}</p><div class="err" id="aerr"></div>
     <button class="btn w" id="abtn" style="margin-top:8px">${authMode === 'login' ? 'دخول' : 'إنشاء حساب'}</button>
     <p class="s" style="text-align:center;margin-top:16px"><a id="aswap" style="color:var(--cy);font-weight:700;cursor:pointer">${authMode === 'login' ? 'معندكش حساب؟ سجّل' : 'عندك حساب؟ سجّل دخول'}</a></p>
   </div>`;
@@ -63,6 +64,7 @@ function rAuth() {
     const er = $('#aerr'); er.textContent = '';
     if (!/^\S+@\S+\.\S+$/.test(email)) return (er.textContent = 'اكتب إيميل صحيح');
     if (password.length < 6) return (er.textContent = 'كلمة السر 6 أحرف على الأقل');
+    if (authMode === 'signup' && !$('#age').checked) return (er.textContent = 'لازم تأكد إن عمرك 18 سنة أو أكثر');
     const b = $('#abtn'); b.disabled = true;
     const { data, error } = authMode === 'login' ? await sb.auth.signInWithPassword({ email, password }) : await sb.auth.signUp({ email, password });
     b.disabled = false;
@@ -138,7 +140,7 @@ function rStudio() {
   <div class="lab"><span>الستايل البصري</span></div><div class="chips">${STYLES.map((g) => chip(g, S.style === g, 's')).join('')}</div></div>
   <div class="card"><h3>الشخصيات والأحداث</h3><textarea rows="3" id="det" maxlength="3000" placeholder="اوصف الشخصيات الرئيسية وأهم الأحداث (اختياري)">${esc(keep2)}</textarea></div>
   <div class="card"><div class="sum"><span>عدد المشاهد</span><b>${sc}</b></div><div class="sum"><span>التكلفة</span><b>5 نقاط</b></div><div class="sum"><span>رصيدك بعد القصة</span><b>${Math.max(0, (S.prof?.points || 0) - 5)}</b></div>
-  <p class="m" style="margin-top:8px">لو فشل التوليد لأي سبب، مش بتتخصم أي نقاط. التوليد بياخد من 30 ثانية لعدة دقائق حسب الطول.</p>
+  <p class="m" style="margin-top:8px;color:#fbbf24">${NOTE}</p><p class="m" style="margin-top:8px">لو فشل التوليد لأي سبب، مش بتتخصم أي نقاط. التوليد بياخد من 30 ثانية لعدة دقائق حسب الطول.</p>
   <button class="btn w" id="bgen" style="margin-top:12px">ابدأ التوليد · 5 نقاط</button></div>`;
   $('#rng').oninput = (e) => { S.minutes = +e.target.value; const i = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = i; $('#det').value = d; };
   $$('#p-studio [data-g]').forEach((e) => (e.onclick = () => { const g = e.dataset.g; const i = S.genres.indexOf(g); if (i >= 0) S.genres.splice(i, 1); else if (S.genres.length < 3) S.genres.push(g); else return toast('الحد الأقصى 3 أنواع'); const a = $('#idea').value, d = $('#det').value; rStudio(); $('#idea').value = a; $('#det').value = d; }));
@@ -271,7 +273,7 @@ function rAccount() {
   ${S.role ? '<button class="btn w sec" id="adm">لوحة الإدارة</button>' : ''}
   <button class="btn g w sec" id="lo">تسجيل الخروج</button>
   <div class="card sec"><h3 style="color:#fb7185">حذف الحساب</h3><p class="s">يحذف حسابك ومشاريعك نهائياً. لا يمكن التراجع.</p><button class="btn red w" id="del" style="margin-top:10px">حذف حسابي</button></div>
-  <p class="m" style="text-align:center;margin-top:18px">MAS AI Prompt Studio</p>`;
+  <div class="card sec"><h3>تنبيه الخصوصية</h3><p class="s">${NOTE}</p></div><p class="m" style="text-align:center;margin-top:18px">MAS AI Prompt Studio</p>`;
   $('#cid').onclick = () => copy(p.public_id);
   $('#sdn').onclick = async () => { const v = $('#dn').value.trim(); if (!v) return; try { await q(sb.from('profiles').update({ display_name: v }).eq('id', p.id)); S.prof.display_name = v; toast('تم الحفظ'); rAccount(); } catch (e) { toast(tr(e.message)); } };
   if (S.role) $('#adm').onclick = () => go('admin');
