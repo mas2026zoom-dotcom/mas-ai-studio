@@ -127,10 +127,11 @@ Deno.serve(async (req) => {
       }
       await admin.from("activity_logs").insert({ actor: user.id, action: "ai_story_start" });
 
-      const n = minutes * 12;
+      const sec = [5, 6, 8, 10].includes(parseInt(body.scene_seconds)) ? parseInt(body.scene_seconds) : 5;
+      const n = Math.ceil(minutes * 60 / sec);
       const { data: proj } = await admin.from("projects").insert({ user_id: user.id, title: idea.slice(0, 60) }).select().single();
       const { data: story } = await admin.from("stories").insert({
-        project_id: proj!.id, user_id: user.id, idea, genres, minutes, aspect, visual_style: style, details, status: "generating",
+        project_id: proj!.id, user_id: user.id, idea, genres, minutes, scene_seconds: sec, aspect, visual_style: style, details, status: "generating",
       }).select().single();
       const fail = async (msg: string) => {
         // Failed generation leaves nothing behind, so it never uses one of the user's 10 story slots.
@@ -141,7 +142,7 @@ Deno.serve(async (req) => {
       try {
         // Pass 1: character bible + summary + beat per scene (keeps order and consistency)
         const plan = await gemini(
-          `You are a film writer. Create a story plan in JSON.\nIdea: ${idea}\nGenres: ${genres.join(", ")}\nVisual style: ${style}\nExtra details: ${details}\nAspect ${aspect}. Exactly ${n} scenes of 5 seconds each.\n` +
+          `You are a film writer. Create a story plan in JSON.\nIdea: ${idea}\nGenres: ${genres.join(", ")}\nVisual style: ${style}\nExtra details: ${details}\nAspect ${aspect}. Exactly ${n} scenes of ${sec} seconds each.\n` +
           `Return JSON only: {"title":"short Arabic title","summary":"Arabic summary of the whole story","characters":[{"name":"","age":"","look":"","hair_color":"","eye_color":"","clothes":"","personality":"","voice":"","fixed_traits":"","base_prompt":"English image prompt that fully describes this character's fixed appearance"}],"beats":["one Arabic sentence per scene, in story order, exactly ${n} items"]}\n` +
           `Write character fields in Arabic except base_prompt (English). 1 to 5 characters.`, 0.8);
         const chars = (plan?.characters || []).slice(0, 6);
@@ -156,8 +157,8 @@ Deno.serve(async (req) => {
           const out = await gemini(
             `You write a film script as scenes. Story summary: ${plan.summary}\nCharacter bible (never change looks, clothes, age or traits): ${bible}\nVisual style: ${style}. Aspect ${aspect}.\n` +
             `Write scenes ${a + 1} to ${b} of ${n}. Beats in order:\n` + beats.slice(a, b).map((x, i) => `${a + i + 1}. ${x}`).join("\n") + "\n" +
-            `Return JSON only: {"scenes":[{"idx":number,"description":"Arabic, detailed","image_prompt":"English, include each visible character's base_prompt details, style, framing","animation_prompt":"English, how the image moves over 5 seconds","dialogue":"Arabic, REQUIRED, never empty","voice_over":"Arabic, REQUIRED, never empty","sfx":"Arabic suggested sound effects","camera_angle":"English","lighting":"English","camera_movement":"English"}]} with exactly ${b - a} items, idx from ${a + 1} to ${b}.` +
-            ` Every scene MUST have a non-empty Arabic dialogue (a short line spoken by a character in the scene, written as "Name: line"; if nobody speaks, a short inner thought or narrator line) and a non-empty Arabic voice_over (one or two narration sentences, about 5 seconds when read). Never return empty strings for these two fields.`, 0.8);
+            `Return JSON only: {"scenes":[{"idx":number,"description":"Arabic, detailed","image_prompt":"English, include each visible character's base_prompt details, style, framing","animation_prompt":"English, how the image moves over ${sec} seconds","dialogue":"Arabic, REQUIRED, never empty","voice_over":"Arabic, REQUIRED, never empty","sfx":"Arabic suggested sound effects","camera_angle":"English","lighting":"English","camera_movement":"English"}]} with exactly ${b - a} items, idx from ${a + 1} to ${b}.` +
+            ` Every scene MUST have a non-empty Arabic dialogue (a short line spoken by a character in the scene, written as "Name: line"; if nobody speaks, a short inner thought or narrator line) and a non-empty Arabic voice_over (one or two narration sentences, about ${sec} seconds when read). Never return empty strings for these two fields.`, 0.8);
           return (out?.scenes || []) as any[];
         }));
         const all = results.flat().filter((s) => s && s.image_prompt && s.description);
@@ -170,7 +171,7 @@ Deno.serve(async (req) => {
         if (need.length) {
           try {
             const fix = await gemini(
-              `Character bible: ${bible}\nFor each scene below write a non-empty Arabic "dialogue" (short line spoken by a character, format "Name: line"; or an inner thought/narrator line if nobody speaks) and a non-empty Arabic "voice_over" (1-2 narration sentences, about 5 seconds). Scenes: ${JSON.stringify(need.map((x) => ({ idx: parseInt(x.idx), description: x.description })))}\n` +
+              `Character bible: ${bible}\nFor each scene below write a non-empty Arabic "dialogue" (short line spoken by a character, format "Name: line"; or an inner thought/narrator line if nobody speaks) and a non-empty Arabic "voice_over" (1-2 narration sentences, about ${sec} seconds). Scenes: ${JSON.stringify(need.map((x) => ({ idx: parseInt(x.idx), description: x.description })))}\n` +
               `Return JSON only: {"fills":[{"idx":number,"dialogue":"","voice_over":""}]}`, 0.8);
             for (const f of (fix?.fills || [])) {
               const t = byIdx.get(parseInt(f.idx));
@@ -186,7 +187,7 @@ Deno.serve(async (req) => {
         await admin.from("scenes").insert([...Array(n).keys()].map((k) => {
           const s = byIdx.get(k + 1);
           return {
-            story_id: story!.id, user_id: user.id, idx: k + 1, duration_s: 5,
+            story_id: story!.id, user_id: user.id, idx: k + 1, duration_s: sec,
             description: clean(s.description, 1500), image_prompt: clean(s.image_prompt, 1500), animation_prompt: clean(s.animation_prompt, 1000),
             dialogue: clean(s.dialogue, 600), voice_over: clean(s.voice_over, 600), sfx: clean(s.sfx, 300),
             camera_angle: clean(s.camera_angle, 100), lighting: clean(s.lighting, 100), camera_movement: clean(s.camera_movement, 100),
