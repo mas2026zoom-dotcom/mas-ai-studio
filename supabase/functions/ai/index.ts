@@ -133,8 +133,9 @@ Deno.serve(async (req) => {
         project_id: proj!.id, user_id: user.id, idea, genres, minutes, aspect, visual_style: style, details, status: "generating",
       }).select().single();
       const fail = async (msg: string) => {
-        await admin.from("stories").update({ status: "failed" }).eq("id", story!.id);
-        return json({ error: "ai_failed", detail: msg, charged: false, story_id: story!.id }, 502);
+        // Failed generation leaves nothing behind, so it never uses one of the user's 10 story slots.
+        await admin.from("projects").delete().eq("id", proj!.id);
+        return json({ error: "ai_failed", detail: msg, charged: false }, 502);
       };
 
       try {
