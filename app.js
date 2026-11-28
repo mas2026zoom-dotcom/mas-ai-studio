@@ -196,12 +196,15 @@ async function rProject() {
     <div class="sech"><h2>سجل الشخصيات (ثابت في كل المشاهد)</h2></div>
     ${ch.map((c) => `<div class="card sec" data-c="${c.id}"><h3>${esc(c.name)} <span class="m">${esc(c.age)}</span></h3>${[['look', 'الشكل'], ['hair_color', 'الشعر'], ['eye_color', 'العينين'], ['clothes', 'الملابس'], ['personality', 'الشخصية'], ['voice', 'الصوت'], ['fixed_traits', 'سمات ثابتة'], ['base_prompt', 'أمر الشخصية الأساسي (English)']].map(([k, l]) => `<div class="kv" style="display:block"><span class="m">${l}</span><textarea class="ta" data-ck="${k}" rows="2">${esc(c[k])}</textarea></div>`).join('')}</div>`).join('')}
     <div class="sech"><h2>المشاهد (${sc.length})</h2><span class="m">التعديل يُحفظ تلقائياً</span></div>
-    ${sc.map((s) => `<div class="sc" data-s="${s.id}"><div class="hd"><h3>مشهد ${s.idx} <span class="m">· ${s.duration_s} ث</span></h3><span class="cpy" data-cp="${s.id}">نسخ الأوامر</span></div>${SF.map(([k, l]) => `<label>${l}</label><textarea data-k="${k}" rows="2">${esc(s[k])}</textarea>`).join('')}<div class="acts"><button class="btn sm g" data-rg="${s.id}">إعادة توليد المشهد</button></div></div>`).join('')}`;
+    ${sc.map((s) => `<div class="sc" data-s="${s.id}"><div class="hd"><h3>مشهد ${s.idx} <span class="m">· ${s.duration_s} ث</span></h3></div>${SF.map(([k, l]) => `<label class="lb"><span>${l}</span><span class="cpy" data-cf="${s.id}|${k}">نسخ</span></label><textarea data-k="${k}" rows="2">${esc(s[k])}</textarea>`).join('')}<div class="acts"><button class="btn sm g" data-rg="${s.id}">إعادة توليد المشهد</button></div></div>`).join('')}`;
     $('#bk').onclick = () => go('projects');
     $('#sum').onblur = (e) => saveRow('stories', st.id, { summary: e.target.value });
     $$('#p-project [data-c] textarea').forEach((t) => (t.onblur = () => saveRow('characters', t.closest('[data-c]').dataset.c, { [t.dataset.ck]: t.value })));
     $$('#p-project [data-s] textarea').forEach((t) => (t.onblur = () => saveRow('scenes', t.closest('[data-s]').dataset.s, { [t.dataset.k]: t.value, updated_at: new Date().toISOString() })));
-    $$('#p-project [data-cp]').forEach((e) => (e.onclick = () => { const s = readScene(e.dataset.cp); copy(`Image prompt:\n${s.image_prompt}\n\nAnimation prompt:\n${s.animation_prompt}`); }));
+    $$('#p-project [data-cf]').forEach((e) => (e.onclick = () => { const [id, k] = e.dataset.cf.split('|'); const v = readScene(id)[k] || ''; if (!v.trim()) return toast('الحقل فاضي'); copy(v); }));
+    const grow = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 4 + 'px'; };
+    $$('#p-project textarea').forEach((t) => { grow(t); t.addEventListener('input', () => grow(t)); });
+    setTimeout(() => $$('#p-project textarea').forEach(grow), 300);
     $$('#p-project [data-rg]').forEach((e) => (e.onclick = () => regen(e.dataset.rg)));
     $('#xall').onclick = () => copy(buildText()); $('#xtxt').onclick = () => dl(buildText(), (pr.title || 'story') + '.txt', 'text/plain'); $('#xjson').onclick = () => dl(JSON.stringify(buildObj(), null, 2), (pr.title || 'story') + '.json', 'application/json');
     $('#xdel').onclick = async () => { if (!confirm('حذف المشروع نهائياً؟ لا يمكن التراجع.')) return; try { await q(sb.from('projects').delete().eq('id', pr.id)); toast('تم الحذف'); go('projects'); } catch (e) { toast(tr(e.message)); } };
