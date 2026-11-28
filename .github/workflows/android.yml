@@ -1,6 +1,10 @@
 name: Build MAS AI Studio APK
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/android.yml'
+      - 'android/**'
 permissions:
   contents: write
 jobs:
