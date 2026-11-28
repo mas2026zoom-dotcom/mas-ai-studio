@@ -8,8 +8,9 @@ const CORS = {
 const json = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 const MODEL = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
 const STORY_COST = 5;
+const MAX_STORIES = 10;
 
-async function gemini(prompt: string, temperature = 0.9): Promise<any> {
+async function geminiOnly(prompt: string, temperature = 0.9): Promise<any> {
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) throw new Error("gemini key missing");
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -30,6 +31,48 @@ async function gemini(prompt: string, temperature = 0.9): Promise<any> {
     try { return JSON.parse(t); } catch (_) {
       if (attempt === 1) throw new Error("gemini returned invalid json");
     }
+  }
+}
+
+// Fallback provider (not Google): Groq, OpenAI-compatible. Used only when Gemini fails.
+async function groq(prompt: string, temperature = 0.9): Promise<any> {
+  const key = Deno.env.get("GROQ_API_KEY");
+  if (!key) throw new Error("groq key missing");
+  const model = Deno.env.get("GROQ_MODEL") || "openai/gpt-oss-120b";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: "You output only one valid JSON object, no markdown, no commentary. Arabic text must be real Arabic." },
+          { role: "user", content: prompt },
+        ],
+        temperature: Math.min(temperature, 0.8),
+        response_format: { type: "json_object" },
+        max_completion_tokens: 6000,
+      }),
+    });
+    if (!r.ok) {
+      if (attempt === 0 && (r.status === 429 || r.status >= 500)) { await new Promise((x) => setTimeout(x, 2500)); continue; }
+      throw new Error("groq " + r.status);
+    }
+    const j = await r.json();
+    const t = j?.choices?.[0]?.message?.content || "";
+    try { return JSON.parse(t); } catch (_) { if (attempt === 1) throw new Error("groq returned invalid json"); }
+  }
+}
+
+// Gemini first; if it fails (limit, outage, bad JSON) the same prompt goes to the fallback. No points are charged on failure (charging happens only after a full save).
+async function gemini(prompt: string, temperature = 0.9): Promise<any> {
+  try {
+    return await geminiOnly(prompt, temperature);
+  } catch (e1) {
+    if (!Deno.env.get("GROQ_API_KEY")) throw e1;
+    console.log("gemini failed, using fallback:", String((e1 as Error).message));
+    try { return await groq(prompt, temperature); }
+    catch (e2) { throw new Error(String((e1 as Error).message) + " | " + String((e2 as Error).message)); }
   }
 }
 
@@ -76,6 +119,12 @@ Deno.serve(async (req) => {
       const details = clean(body.details, 3000);
       if (idea.length < 10) return json({ error: "idea_too_short" }, 400);
       if (prof.points < STORY_COST) return json({ error: "insufficient_points", need: STORY_COST, have: prof.points }, 402);
+      // Max 10 stories per user (admins exempt). Checked server-side before anything is created or charged.
+      const { data: adm } = await admin.from("admin_roles").select("user_id").eq("user_id", user.id).maybeSingle();
+      if (!adm) {
+        const { count: owned } = await admin.from("projects").select("id", { count: "exact", head: true }).eq("user_id", user.id);
+        if ((owned ?? 0) >= MAX_STORIES) return json({ error: "story_limit", max: MAX_STORIES, have: owned }, 409);
+      }
       await admin.from("activity_logs").insert({ actor: user.id, action: "ai_story_start" });
 
       const n = minutes * 12;
