@@ -60,15 +60,16 @@ declare cur int; nb int; applied int; begin
   return nb; end $$;
 revoke all on function apply_points(uuid,int,text,text,text) from public, anon, authenticated;
 
--- Signup: profile, 50 free points, owner role for the main admin.
+-- Signup: profile and 50 free points. This trigger NEVER grants a role.
+-- To make someone owner/admin, insert their row by hand (SQL editor) using their
+-- verified auth.users id, never an email string, e.g.:
+--   insert into admin_roles(user_id,email,role)
+--   select id,email,'owner' from auth.users where id='<verified-user-uuid>' and email_confirmed_at is not null;
 create or replace function handle_new_user() returns trigger language plpgsql security definer set search_path=public as $$
 begin
   insert into profiles(id,public_id,email,display_name,points) values(new.id,gen_public_id(),new.email,split_part(new.email,'@',1),0);
   perform apply_points(new.id,50,'signup',null,'Welcome bonus');
   insert into activity_logs(actor,action,detail) values(new.id,'register',jsonb_build_object('email',new.email));
-  if lower(new.email)='hamojoker25@gmail.com' then
-    insert into admin_roles(user_id,email,role) values(new.id,new.email,'owner') on conflict do nothing;
-  end if;
   return new; end $$;
 
 -- ===== Logs =====
