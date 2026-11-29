@@ -14,3 +14,6 @@ grant all on all sequences in schema public to service_role;
 grant execute on all functions in schema public to service_role;
 grant execute on function claim_daily_me(), submit_order(text,int,text), admin_review_order(bigint,boolean,text), admin_adjust_points(uuid,int,text), admin_set_status(uuid,text,text), admin_find_user(text), admin_stats(), delete_my_account(), is_admin(), has_role(text[]) to authenticated;
 revoke execute on function claim_daily_me(), submit_order(text,int,text), admin_review_order(bigint,boolean,text), admin_adjust_points(uuid,int,text), admin_set_status(uuid,text,text), admin_find_user(text), admin_stats(), delete_my_account() from anon, public;
+
+-- Clients may only read admin_roles (RLS limits rows). Remove the default extras; roles are managed by hand as the owner.
+revoke insert, update, delete, truncate, references, trigger on admin_roles from anon, authenticated;
